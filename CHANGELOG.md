@@ -4,6 +4,30 @@
 
 ### Changed
 
+- **Breaking: a `decimal` column refuses a number it cannot hold exactly.** A value of a `decimal` column keeps 28–29
+  significant digits and at most 28 decimal places. A number with more was rounded and stored with a success —
+  `{"amt": 1e-30}` answered `201` and stored `0` — so the row read back was not the row written. It is now refused:
+  `400` with `TYPE_MISMATCH` naming the column, through every door that writes a row (`POST`/`PATCH /api/data`, the batch
+  routes, a transaction, a CSV/JSON/NDJSON import — as that row's error —, OData and GraphQL). How a number is spelled
+  does not matter: `1e3`, `1000`, `1000.00`, `-0` and `0.10` are accepted as before, and a CSV cell may now use an
+  exponent. Send a number with at most 28 decimal places and 28 significant digits; a value that needs more does not
+  fit this column type and belongs in a `text` or `json` column.
+
+  The same holds for a number a `decimal` column is compared with — `filter=`, a query or aggregate body, GraphQL
+  `filter`, OData `$filter`, and the MCP tools: `amt:eq:1e-30` matched every row holding `0`, and is now refused with
+  `400` naming the column. A number written as text is read without thousands separators: `amt:eq:1,5` matched the row
+  holding `15` and is now refused; write `1.5` or `15`. An aggregate's `having` value with more digits than a decimal
+  keeps is refused with `400` (`INVALID_ARGUMENT`). A view read compares the number as written, as before.
+
+  A transaction (`POST /api/batch/transaction`) read a non-integer number as floating point and stored a `decimal` value
+  cut to about fifteen digits — `0.1234567890123456789` as `0.123456789012346`. It now stores the number as written.
+
+- **Breaking: a `default` for an `integer`, `biginteger`, `decimal` or `boolean` column has to be a value of that type**
+  — `400` `INVALID_DEFAULT` otherwise, when a table is created or a column added. Such a default is written into the
+  column's definition unquoted, and anything was accepted there: text that was not a number reached the database as part
+  of the statement. A `decimal` default with more digits than a value of the column keeps is refused for the same reason
+  as a write is.
+
 - **Breaking: a view read takes at most 1000 rows.** `GET /api/views/{name}/data` answers `400`
   (`INVALID_ARGUMENT`) to a `take` above 1000; it had no maximum, while the table list stops at 1000. It is refused
   rather than cut, because a view is paged by the caller's own `skip`: with the page cut in silence, the rows between
@@ -28,6 +52,26 @@
   declared through the schema API as before.
 
 ### Fixed
+
+- **A table declared with the same column twice is refused as a name that is taken** — `409` `DUPLICATE_NAME`,
+  "Column with name '…' already exists", the answer adding a column that already exists gets, and before any statement
+  runs. It answered `400` `DDL_EXECUTION_FAILED` with the database's own message, which named the column by its physical
+  name. **Breaking:** names that differ only by case are one name here too. `qty` and `QTY` in one request created a
+  table with both, though adding `QTY` to a table that has `qty` was already refused. A table that already has such
+  columns keeps them.
+
+- **A value that is not of its column's type answers `400` on `PATCH /api/batch/data/{table}`**, with the column named.
+  An update by filter converted its values without the check every other write has, and answered `500`.
+
+- **The MCP tools say why a filter value was refused.** A value that does not read as its column's type — `qty:eq:ten` —
+  answered `An error occurred invoking 'query_records'`; `query_records`, `aggregate` and `read_view` now answer with the
+  refusal the REST API gives, column and value named.
+
+- **A webhook filter compares numbers exactly.** Two numbers that differ only past the digits a floating-point number
+  keeps were taken for equal, so a delivery was sent for a row its filter did not name.
+
+- **A static `default` and a formula's decimal literal are read the same on every server.** Both were read in the
+  server's culture, so `1.5` was `15` where the decimal mark is a comma.
 
 - **A column named `project_id` is refused as a reserved name** — `400` `RESERVED_NAME`, when a table is created with
   it and when a column is added, updated or renamed to it. Every table already keeps its project in a column of that

@@ -181,7 +181,7 @@ the type, not to the storage, so two types that share a storage column are still
 | `longtext` | | `text` | |
 | `integer` | `int` | `integer` | Widens to `biginteger` and `decimal` — see [Update Column](#update-column) |
 | `biginteger` | `bigint`, `long` | `bigint` | |
-| `decimal` | `number`, `float`, `double` | `numeric` | |
+| `decimal` | `number`, `float`, `double` | `numeric` | Holds 28–29 significant digits and at most 28 decimal places. *Since 0.38.0* a number with more is refused with `400` (`TYPE_MISMATCH` on a write) — 0.37.0 stores it rounded. How a number is spelled does not matter: `1e3`, `1000` and `1000.00` are one value |
 | `boolean` | `bool` | `boolean` | |
 | `date` | | `date` | |
 | `datetime` | `timestamp` | `timestamptz` | |
@@ -282,7 +282,10 @@ matches nothing for `in` and everything for `notin`. A list written any other wa
 `null` in the list is refused with `400` (`isnull` is the condition that matches an empty column). The
 query body (`POST /api/data/{table}/query`) and the aggregate filter take the same two operators with a
 JSON array as `value`. Numbers and instants are read the same on every server (invariant
-culture; an instant keeps its offset). A malformed condition is refused with `400` rather than skipped,
+culture; an instant keeps its offset). *Since 0.38.0* a number compared with a `decimal` column is the
+number as written — digits, a decimal point, an exponent (`1e3`), and no thousands separator — and one with
+more digits than the column's values hold (`1e-30`) is refused with `400`; 0.37.0 reads `1,5` as 15 and
+compares a number it cannot hold as the value it rounds to. A malformed condition is refused with `400` rather than skipped,
 since a dropped condition widens the result — and, for a bulk update or delete, the rows written.
 
 The same conditions select rows for `DELETE /api/batch/data/{table}?filter=…` (repeatable) and for
@@ -1987,7 +1990,7 @@ both.
 | 403 | `FORBIDDEN` | The secret is recognized but may not do this — it is confined to another project, or the route requires the master secret. Also a write a row-level security policy refuses: a policy of the table does not admit the row the write would create or leave |
 | 404 | `NOT_FOUND` | Another addressable resource (entity set, policy…) does not exist |
 | 409 | `ROW_REFERENCED` | Deleting a row (by id, by filter, through OData or GraphQL) that rows of another table still reference through an enforcing relation — delete or re-point those rows first, or declare the relation with `onDelete` `cascade` or `set-null`. A bulk delete is one statement, so nothing it selected is deleted |
-| 409 | `DUPLICATE_NAME` | Creating or renaming a table, column, index or view under a name that is taken — also when the request that took it is still in flight |
+| 409 | `DUPLICATE_NAME` | Creating or renaming a table, column, index or view under a name that is taken — also when the request that took it is still in flight. A table declared with one column name twice, in any case (`qty` and `QTY`), is answered the same way (*Since 0.38.0* — 0.37.0 answers `400` `DDL_EXECUTION_FAILED` for the same spelling and creates the table for spellings that differ by case) |
 | 409 | `DUPLICATE_SLUG` | Creating a project under a slug that is taken |
 | 409 | `DUPLICATE_PROJECT_ID` | Creating a project under an id that is taken — only reachable when the request chooses the id. A deleted project still holds its id |
 | 409 | `SCHEMA_VERSION_CONFLICT` | An optimistic schema update lost the race |
