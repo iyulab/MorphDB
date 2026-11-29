@@ -23,6 +23,28 @@ internal static class MaterializedViewPolicyGuard
     /// <summary>The code every refusal here carries.</summary>
     internal const string ErrorCode = "INVALID_OPERATION";
 
+    // From each materialized view down: a relation's rewrite rule depends on every relation its
+    // query names, a plain view among them has a rule of its own, and so on to the tables. The
+    // rule also depends on the view it belongs to, which is not something the view reads.
+    private const string WhatEachMaterializedViewReads =
+        """
+        WITH RECURSIVE reads(materialized, relation) AS (
+            SELECT candidate.oid, candidate.oid
+            FROM pg_class candidate
+            WHERE candidate.relkind = 'm'
+              AND (@View::text IS NULL OR candidate.oid = to_regclass(@View))
+          UNION
+            SELECT reads.materialized, dependency.refobjid
+            FROM reads
+            INNER JOIN pg_rewrite rule ON rule.ev_class = reads.relation
+            INNER JOIN pg_depend dependency
+                ON dependency.classid = 'pg_rewrite'::regclass
+               AND dependency.objid = rule.oid
+               AND dependency.refclassid = 'pg_class'::regclass
+               AND dependency.refobjid <> reads.relation
+        )
+        """;
+
     /// <summary>
     /// Every materialized view that reads a table with an active stored policy that narrows reads,
     /// one row per view, table and policy — narrowed to one view (by physical name), to one table, or
@@ -42,26 +64,9 @@ internal static class MaterializedViewPolicyGuard
         Guid? tableId,
         CancellationToken cancellationToken)
     {
-        // From each materialized view down: a relation's rewrite rule depends on every relation its
-        // query names, a plain view among them has a rule of its own, and so on to the tables. The
-        // rule also depends on the view it belongs to, which is not something the view reads.
         var rows = await connection.QueryAsync<Conflict>(new CommandDefinition(
-            """
-            WITH RECURSIVE reads(materialized, relation) AS (
-                SELECT candidate.oid, candidate.oid
-                FROM pg_class candidate
-                WHERE candidate.relkind = 'm'
-                  AND (@View::text IS NULL OR candidate.oid = to_regclass(@View))
-              UNION
-                SELECT reads.materialized, dependency.refobjid
-                FROM reads
-                INNER JOIN pg_rewrite rule ON rule.ev_class = reads.relation
-                INNER JOIN pg_depend dependency
-                    ON dependency.classid = 'pg_rewrite'::regclass
-                   AND dependency.objid = rule.oid
-                   AND dependency.refclassid = 'pg_class'::regclass
-                   AND dependency.refobjid <> reads.relation
-            )
+            $"""
+            {WhatEachMaterializedViewReads}
             SELECT DISTINCT
                 COALESCE(declared.logical_name, materialized.relname::text) AS view_name,
                 source.logical_name AS table_name,
