@@ -85,7 +85,12 @@ public sealed class ForeignKeyValidator : IValidator
             // an enforced relation could not be written through the JSON API at all: the caller got
             // an opaque 500 where a clean rejection (or an accepted write) was due. Converting to
             // the target column's DB value is what the unique validator already does.
-            var dbValue = TypeMapper.ToDbValue(value, targetColumn.DataType);
+            // A value that is not of the column's type is the type check's error; there is nothing to look up for it.
+            if (!TypeMapper.TryToDbValue(value, targetColumn.DataType, out var dbValue))
+            {
+                continue;
+            }
+
             if (dbValue is null)
             {
                 // The payload carried a JSON null in a shape the earlier null check did not catch.

@@ -159,7 +159,11 @@ public sealed partial class CheckValidator : IValidator
                 if (key is null || !context.Data.TryGetValue(key.LogicalName, out var keyValue) || keyValue is null)
                     return null;
 
-                parameters.Add($"k{i}", TypeMapper.ToDbValue(keyValue, key.DataType));
+                // A key that is not of its column's type names no stored row; the type check has its error.
+                if (!TypeMapper.TryToDbValue(keyValue, key.DataType, out var keyDbValue))
+                    return null;
+
+                parameters.Add($"k{i}", keyDbValue);
                 conditions.Add($"{key.PhysicalName} = @k{i}");
             }
 

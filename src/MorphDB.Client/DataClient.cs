@@ -346,8 +346,16 @@ public sealed class DataClient
                     case byte or sbyte or short or ushort or int or uint or long or ulong:
                         writer.WriteNumberValue(Convert.ToInt64(item, CultureInfo.InvariantCulture));
                         break;
-                    case float or double or decimal:
-                        writer.WriteNumberValue(Convert.ToDecimal(item, CultureInfo.InvariantCulture));
+                    // Each as the number it is. Converted to a decimal first, a floating-point value kept fifteen
+                    // of its digits and none below a decimal's smallest step, so 1e-30 left as 0.
+                    case decimal exact:
+                        writer.WriteNumberValue(exact);
+                        break;
+                    case double number:
+                        writer.WriteNumberValue(number);
+                        break;
+                    case float number:
+                        writer.WriteNumberValue(number);
                         break;
                     case string text:
                         // A JSON string is already text; quoting it again would put the quotes in the value.

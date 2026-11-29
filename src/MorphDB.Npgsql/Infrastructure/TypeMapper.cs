@@ -154,6 +154,24 @@ public static class TypeMapper
     }
 
     /// <summary>
+    /// <see cref="ToDbValue"/>, for a step that reads a value the type check has already judged: a value that
+    /// cannot be read as the column's type has its error, and the step has nothing to look up for it.
+    /// </summary>
+    public static bool TryToDbValue(object? value, MorphDataType dataType, out object? dbValue)
+    {
+        try
+        {
+            dbValue = ToDbValue(value, dataType);
+            return true;
+        }
+        catch (Exception e) when (e is FormatException or InvalidOperationException or InvalidCastException or OverflowException)
+        {
+            dbValue = null;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Converts a JsonElement to the appropriate .NET type based on the MorphDataType.
     /// </summary>
     private static object? ConvertJsonElement(JsonElement element, MorphDataType dataType)

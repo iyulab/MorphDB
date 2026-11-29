@@ -53,7 +53,11 @@ public sealed class UniqueValidator : IValidator
             // Raw JsonElement values (from System.Text.Json binding on the REST path)
             // are not bindable by Dapper — convert to the column's DB value first, and
             // reuse the converted value so the error report never leaks a raw JsonElement.
-            var dbValue = TypeMapper.ToDbValue(value, column.DataType);
+            // A value that is not of the column's type is the type check's error; there is nothing to look up for it.
+            if (!TypeMapper.TryToDbValue(value, column.DataType, out var dbValue))
+            {
+                continue;
+            }
 
             // Build the unique check query
             var sql = BuildUniqueCheckQuery(context, column);

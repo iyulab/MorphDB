@@ -123,9 +123,38 @@ public class DecimalWriteDoorsContractTests
             {
                 failures.Add($"{written}: refused without naming 'amt' by its logical name — {Trim(outcome.Said)}");
             }
+            else if (!outcome.Said.Contains("decimal values", StringComparison.Ordinal) || outcome.Said.Contains("INTERNAL_ERROR", StringComparison.Ordinal))
+            {
+                failures.Add($"{written}: refused without saying the column holds decimal values — {Trim(outcome.Said)}");
+            }
+            else if (!outcome.Said.Contains(door switch { "transaction" => "TYPE_MISMATCH", "single insert" or "rest patch" or "update by filter" => "VALIDATION_ERROR", _ => "amt" }, StringComparison.Ordinal))
+            {
+                failures.Add($"{written}: refused without the code a value of the wrong type has — {Trim(outcome.Said)}");
+            }
         }
 
         failures.Should().BeEmpty($"{door}:\n{string.Join("\n", failures)}");
+    }
+
+    /// <summary>A decimal column that is unique, or the key of an upsert, reads the number before any check of its own does.</summary>
+    [Fact]
+    public async Task A_number_a_unique_decimal_column_would_round_is_refused_not_a_failure()
+    {
+        var table = $"decu_{Guid.NewGuid():N}"[..30];
+        (await _client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = table,
+            Columns = [new CreateColumnApiRequest { Name = "amt", Type = "decimal", Nullable = false, Unique = true }],
+        }, Ct)).EnsureSuccessStatusCode();
+
+        var single = await _client.PostAsync($"/api/data/{table}", Json("""{"amt":1e-30}"""), Ct);
+        var upsert = await _client.PutAsync($"/api/batch/data/{table}", Json("""{"data":{"amt":1e-30},"keyColumns":["amt"]}"""), Ct);
+        var seed = await _client.PostAsync($"/api/batch/data/{table}/seed", Json("""{"records":[{"amt":1e-30}],"keyColumns":["amt"]}"""), Ct);
+
+        single.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest, await single.Content.ReadAsStringAsync(Ct));
+        upsert.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest, await upsert.Content.ReadAsStringAsync(Ct));
+        (await HttpAsync(seed)).Should().Match<Outcome>(o => !o.Written && o.Said.Contains("amt") && !o.Said.Contains("INTERNAL_ERROR"));
+        (await _client.GetStringAsync($"/api/data/{table}", Ct)).Should().Contain("\"data\":[]");
     }
 
     // ---- the doors -------------------------------------------------------------------------------------------------

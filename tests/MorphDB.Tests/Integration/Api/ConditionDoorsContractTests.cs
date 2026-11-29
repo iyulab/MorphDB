@@ -205,6 +205,14 @@ public class ConditionDoorsContractTests
 
         (await AskAsync(door, table, new Cond("amt", "eq", "1,5"))).Should().Be(Answer.Refused, $"{door}: amt eq 1,5");
         (await AskAsync(door, table, new Cond("amt", "eq", "1,000"))).Should().Be(Answer.Refused, $"{door}: amt eq 1,000");
+
+        if (door == "odata")
+        {
+            // Written bare, as OData writes a number.
+            var set = string.Concat(table.Split('_').Select(p => p.Length > 0 ? char.ToUpperInvariant(p[0]) + p[1..].ToLowerInvariant() : p));
+            var bare = await _client.GetAsync($"/odata/{set}?$filter={Uri.EscapeDataString("amt eq 1,5")}", Ct);
+            FromHttp(bare, Count("value")).Should().Be(Answer.Refused, "odata: amt eq 1,5 written bare");
+        }
     }
 
     /// <summary>

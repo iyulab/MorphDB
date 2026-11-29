@@ -181,7 +181,7 @@ the type, not to the storage, so two types that share a storage column are still
 | `longtext` | | `text` | |
 | `integer` | `int` | `integer` | Widens to `biginteger` and `decimal` — see [Update Column](#update-column) |
 | `biginteger` | `bigint`, `long` | `bigint` | |
-| `decimal` | `number`, `float`, `double` | `numeric` | Holds 28–29 significant digits and at most 28 decimal places. *Since 0.38.0* a number with more is refused with `400` (`TYPE_MISMATCH` on a write) — 0.37.0 stores it rounded. How a number is spelled does not matter: `1e3`, `1000` and `1000.00` are one value |
+| `decimal` | `number`, `float`, `double` | `numeric` | Holds 28–29 significant digits and at most 28 decimal places. *Since 0.38.0* a number with more is refused with `400` (`VALIDATION_ERROR` on a write, as a value of the wrong type is) — 0.37.0 stores it rounded. How a number is spelled does not matter: `1e3`, `1000` and `1000.00` are one value |
 | `boolean` | `bool` | `boolean` | |
 | `date` | | `date` | |
 | `datetime` | `timestamp` | `timestamptz` | |
@@ -1279,7 +1279,7 @@ error code, not applied.
 
 | Field | Accepted | Rejected (`400`) |
 |-------|----------|------------------|
-| `default` | A literal (`0`, `pending`, `O'Brien` — quoted for you), or one of `gen_random_uuid()`, `now()`, `transaction_timestamp()`, `statement_timestamp()`, `clock_timestamp()` | Any other value containing parentheses → `INVALID_DEFAULT`. Notably `uuid_generate_v4()`: it needs the `uuid-ossp` extension, which managed PostgreSQL does not grant. Use `gen_random_uuid()`. |
+| `default` | A literal (`0`, `pending`, `O'Brien` — quoted for you), or one of `gen_random_uuid()`, `now()`, `transaction_timestamp()`, `statement_timestamp()`, `clock_timestamp()` | Any other value containing parentheses → `INVALID_DEFAULT`. *Since 0.38.0* a default for an `integer`, `biginteger`, `decimal` or `boolean` column that is not a value of that type — for `decimal`, also a number with more digits than the column's values hold — → `INVALID_DEFAULT`; 0.37.0 writes it into the column's definition as given. Notably `uuid_generate_v4()`: it needs the `uuid-ossp` extension, which managed PostgreSQL does not grant. Use `gen_random_uuid()`. |
 | `check` | The CHECK grammar: `<field> <op> <value>` or `<field> <op> <field>` (op: `>` `>=` `<` `<=` `=` `==` `!=` `<>`; value: a `'quoted string'`, number, `true`/`false`/`null`), `<field> MATCHES '<regex>'`, combined with `AND`/`OR` and parentheses — `age >= 0 AND age <= 150`, `status = 'a)b'`, `email MATCHES '^[^@]+@[^@]+$'` | Anything else — SQL functions, `IN`, `BETWEEN`, the `~` operator (use `MATCHES`) → `INVALID_ARGUMENT` listing the supported forms. A field the table does not have is refused the same way, naming the field: a misspelt name would be stored and never constrain anything. The same gate applies when a table is created, a column is added and a column is changed |
 | index `where` | Any predicate that stays within itself — `age >= 0`, `status = 'a)b'` | Unbalanced parentheses or quotes, a statement separator, or a comment → `INVALID_EXPRESSION` |
 

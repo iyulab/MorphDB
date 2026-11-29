@@ -52,6 +52,30 @@ public class ClientFilterListContractTests
             """at:in:["2026-01-02T03:04:05.0000000+09:00"]""");
     }
 
+    // A floating-point value of a list was converted to a decimal on the way out, which keeps fifteen of its digits
+    // and none below the decimal's smallest step: 1e-30 left as 0 and selected the rows holding zero.
+    [Fact]
+    public async Task A_floating_point_value_of_a_list_is_sent_as_the_number_it_is()
+    {
+        var handler = new CapturingHandler();
+        var client = new MorphDBClient("http://morphdb.test", new MorphDBClientOptions { HttpMessageHandler = handler });
+
+        await client.Data.QueryAsync("t", new QueryRequest
+        {
+            Filters =
+            [
+                new Filter("n", FilterOperator.In, new object[] { 1e-30, 0.1, 1.5f, 0.12345678901234568 }),
+                new Filter("n", FilterOperator.Equal, 1e-30),
+            ],
+        }, TestContext.Current.CancellationToken);
+
+        var filters = handler.RequestUri!.Query.TrimStart('?').Split('&')
+            .Where(p => p.StartsWith("filter=", StringComparison.Ordinal))
+            .Select(p => Uri.UnescapeDataString(p["filter=".Length..]))
+            .ToList();
+        filters.Should().Equal("n:in:[1E-30,0.1,1.5,0.12345678901234568]", "n:eq:1E-30");
+    }
+
     [Fact]
     public async Task A_day_or_a_time_of_day_is_sent_as_the_request_body_writes_it()
     {

@@ -7,8 +7,10 @@
 - **Breaking: a `decimal` column refuses a number it cannot hold exactly.** A value of a `decimal` column keeps 28–29
   significant digits and at most 28 decimal places. A number with more was rounded and stored with a success —
   `{"amt": 1e-30}` answered `201` and stored `0` — so the row read back was not the row written. It is now refused:
-  `400` with `TYPE_MISMATCH` naming the column, through every door that writes a row (`POST`/`PATCH /api/data`, the batch
-  routes, a transaction, a CSV/JSON/NDJSON import — as that row's error —, OData and GraphQL). How a number is spelled
+  `400` naming the column, through every door that writes a row (`POST`/`PATCH /api/data`, the batch routes, a
+  transaction, a CSV/JSON/NDJSON import — as that row's error —, OData and GraphQL). The answer is the one a value of the
+  wrong type gets: `VALIDATION_ERROR`, "Field 'amt' holds decimal values; the value given cannot be read as one"
+  (`TYPE_MISMATCH` among a transaction's `validationErrors`). How a number is spelled
   does not matter: `1e3`, `1000`, `1000.00`, `-0` and `0.10` are accepted as before, and a CSV cell may now use an
   exponent. Send a number with at most 28 decimal places and 28 significant digits; a value that needs more does not
   fit this column type and belongs in a `text` or `json` column.
@@ -17,7 +19,11 @@
   `filter`, OData `$filter`, and the MCP tools: `amt:eq:1e-30` matched every row holding `0`, and is now refused with
   `400` naming the column. A number written as text is read without thousands separators: `amt:eq:1,5` matched the row
   holding `15` and is now refused; write `1.5` or `15`. An aggregate's `having` value with more digits than a decimal
-  keeps is refused with `400` (`INVALID_ARGUMENT`). A view read compares the number as written, as before.
+  keeps is refused with `400` (`INVALID_ARGUMENT`). A view read (`GET /api/views/{name}/data`, MCP `read_view`) is
+  unchanged: it compares the number as written and answers with the rows that hold it — none.
+
+  `MorphDB.Client` sent a `float` or `double` of an `In`/`NotIn` list converted to a decimal — fifteen digits, and `0`
+  for `1e-30`. It sends the number as it is, as it already did for a single value.
 
   A transaction (`POST /api/batch/transaction`) read a non-integer number as floating point and stored a `decimal` value
   cut to about fifteen digits — `0.1234567890123456789` as `0.123456789012346`. It now stores the number as written.
@@ -61,11 +67,13 @@
   columns keeps them.
 
 - **A value that is not of its column's type answers `400` on `PATCH /api/batch/data/{table}`**, with the column named.
-  An update by filter converted its values without the check every other write has, and answered `500`.
+  An update by filter converted its values without the check every other write has, and answered `500`. A write of such
+  a value to a `unique` column, or as the key of an upsert, answered `500` too — the uniqueness check read the value
+  before the type check's refusal was returned — and now answers the type check's `400`.
 
 - **The MCP tools say why a filter value was refused.** A value that does not read as its column's type — `qty:eq:ten` —
-  answered `An error occurred invoking 'query_records'`; `query_records`, `aggregate` and `read_view` now answer with the
-  refusal the REST API gives, column and value named.
+  answered `An error occurred invoking 'query_records'`; `query_records` and `aggregate` now answer with the refusal the
+  REST API gives, column and value named.
 
 - **A webhook filter compares numbers exactly.** Two numbers that differ only past the digits a floating-point number
   keeps were taken for equal, so a delivery was sent for a row its filter did not name.

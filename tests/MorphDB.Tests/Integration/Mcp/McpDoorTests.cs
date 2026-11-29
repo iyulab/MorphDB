@@ -447,6 +447,9 @@ public class McpDoorTests
             "query_records", new Dictionary<string, object?> { ["table"] = table, ["filter"] = new[] { filter } }, cancellationToken: ct);
         async Task<CallToolResult> Aggregate(string filter) => await client.CallToolAsync(
             "aggregate", new Dictionary<string, object?> { ["table"] = table, ["aggregates"] = count, ["filter"] = new[] { filter } }, cancellationToken: ct);
+        var view = await ViewOverAsync(table);
+        async Task<CallToolResult> View(string filter) => await client.CallToolAsync(
+            "read_view", new Dictionary<string, object?> { ["view"] = view, ["filter"] = new[] { filter } }, cancellationToken: ct);
 
         foreach (var spelling in new[] { "1e3", "1000", "1000.00" })
         {
@@ -457,7 +460,21 @@ public class McpDoorTests
             var counted = await Aggregate($"amt:eq:{spelling}");
             counted.IsError.Should().NotBe(true, Text(counted));
             counted.StructuredContent!.Value.GetProperty("groups")[0].GetProperty("n").GetInt64().Should().Be(1, spelling);
+
+            var viewed = await View($"amt:eq:{spelling}");
+            viewed.IsError.Should().NotBe(true, Text(viewed));
+            viewed.StructuredContent!.Value.GetProperty("rows").GetArrayLength().Should().Be(1, spelling);
         }
+
+        // A view hands the value to PostgreSQL as text, which compares the number as written: no row holds it.
+        foreach (var spelling in new[] { "1e-30", "0.00000000000000000000000000000001" })
+        {
+            var viewed = await View($"amt:eq:{spelling}");
+            viewed.IsError.Should().NotBe(true, Text(viewed));
+            viewed.StructuredContent!.Value.GetProperty("rows").GetArrayLength().Should().Be(0, spelling);
+        }
+
+        (await View("amt:eq:1,5")).IsError.Should().BeTrue("1,5 is not a number");
 
         foreach (var spelling in new[] { "1e-30", "0.00000000000000000000000000000001", "1,5" })
         {
