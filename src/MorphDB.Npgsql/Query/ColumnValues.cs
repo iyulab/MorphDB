@@ -1,6 +1,7 @@
 using System.Globalization;
 using MorphDB.Core.Abstractions;
 using MorphDB.Core.Exceptions;
+using MorphDB.Core.Infrastructure;
 using MorphDB.Core.Models;
 using MorphDB.Npgsql.Infrastructure;
 
@@ -82,6 +83,10 @@ internal static class ColumnValues
         _ => op.ToString().ToLowerInvariant(),
     };
 
+    // A number spelled out. Text with an exponent stays text here: the column's type is not known, and a code
+    // such as 1e5 is as likely.
+    private const NumberStyles PlainNumber = ExactNumber.Written & ~NumberStyles.AllowExponent;
+
     private static bool IsPattern(FilterOperator op) =>
         op is FilterOperator.Like or FilterOperator.NotLike or FilterOperator.ILike or FilterOperator.Contains or FilterOperator.StartsWith or FilterOperator.EndsWith;
 
@@ -102,7 +107,7 @@ internal static class ColumnValues
             { IsDerived: true } => Declared(column.FormulaConfig?.ReturnType) ?? Declared(column.DataType),
             _ => TextSystemColumns.Contains(logicalName) ? "text" : null,
         };
-        return native is null ? Shaped(value) : As(native, logicalName, value);
+        return native is null ? Shaped(value, logicalName) : As(native, logicalName, value);
     }
 
     /// <summary>The storage type a declared column type reads as; none for the names that only mark a column as virtual.</summary>
@@ -135,14 +140,15 @@ internal static class ColumnValues
         {
             "integer" or "int4" or "smallint" or "int2" => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : null,
             "bigint" or "int8" => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l) ? l : null,
-            "numeric" or "decimal" or "real" or "double precision" => decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) ? d : null,
+            // Only the number as written: one a decimal would round is not compared as the value it rounds to.
+            "numeric" or "decimal" or "real" or "double precision" => ExactNumber.TryParse(text, out var d) ? d : null,
             "boolean" or "bool" => bool.TryParse(text, out var b) ? b : null,
             "uuid" => Guid.TryParse(text, out var g) ? g : null,
             "date" => DateOnly.TryParse(text, CultureInfo.InvariantCulture, out var day) ? day : null,
             "time" => TimeOnly.TryParse(text, CultureInfo.InvariantCulture, out var time) ? time : null,
             "timestamptz" or "timestamp" or "timestamp with time zone" =>
                 DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at.ToUniversalTime() : null,
-            _ => Shaped(text),
+            _ => Shaped(text, column),
         };
         return read ?? throw new ValidationException(column, $"'{text}' is not a value of the column's type ({native}).");
     }
@@ -150,9 +156,11 @@ internal static class ColumnValues
     /// <summary>
     /// A value's type read from its text, for a column whose type the store does not record here (a system column, a
     /// derived one): numbers and instants in the invariant culture, an instant carried as UTC with its offset kept, and
-    /// quotes taken off a quoted string.
+    /// quotes taken off a quoted string. A number is one written with digits and a decimal point — no thousands
+    /// separator — and one with more digits than a decimal keeps is refused rather than compared rounded.
     /// </summary>
-    public static object? Shaped(object? value)
+    /// <exception cref="ValidationException">A number with more digits than a decimal keeps.</exception>
+    public static object? Shaped(object? value, string column)
     {
         if (value is not string text)
         {
@@ -168,8 +176,12 @@ internal static class ColumnValues
         if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longValue))
             return longValue;
 
-        if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var decimalValue))
-            return decimalValue;
+        if (decimal.TryParse(text, PlainNumber, CultureInfo.InvariantCulture, out _))
+        {
+            return ExactNumber.TryParse(text, PlainNumber, out var decimalValue)
+                ? decimalValue
+                : throw new ValidationException(column, $"'{text}' has more digits than a decimal value keeps.");
+        }
 
         if (Guid.TryParse(text, out var guidValue))
             return guidValue;

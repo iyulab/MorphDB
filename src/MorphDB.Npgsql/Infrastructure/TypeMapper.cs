@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MorphDB.Core.Infrastructure;
 using MorphDB.Core.Models;
 
 namespace MorphDB.Npgsql.Infrastructure;
@@ -170,7 +171,7 @@ public static class TypeMapper
 
             MorphDataType.BigInteger => element.GetInt64(),
 
-            MorphDataType.Decimal => element.GetDecimal(),
+            MorphDataType.Decimal => ExactDecimal(element),
 
             MorphDataType.Boolean => element.GetBoolean(),
 
@@ -190,13 +191,27 @@ public static class TypeMapper
             _ => element.ValueKind switch
             {
                 JsonValueKind.String => element.GetString(),
-                JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDecimal(),
+                JsonValueKind.Number => element.TryGetInt64(out var l) ? l : ExactDecimal(element),
                 JsonValueKind.True => true,
                 JsonValueKind.False => false,
                 _ => element.GetRawText()
             }
         };
     }
+
+    /// <summary>
+    /// The number as a decimal, when a decimal holds it as written. One it would have to round -- more
+    /// digits than it keeps, or smaller than its smallest step -- is refused: stored rounded, the row
+    /// read back would not be the row that was written.
+    /// </summary>
+    /// <exception cref="FormatException">The number is not one a decimal holds exactly.</exception>
+    /// <exception cref="InvalidOperationException">The value is not a JSON number.</exception>
+    private static decimal ExactDecimal(JsonElement element) =>
+        element.ValueKind != JsonValueKind.Number
+            ? element.GetDecimal()
+            : ExactNumber.TryRead(element, out var value)
+                ? value
+                : throw new FormatException($"'{element.GetRawText()}' has more digits than a decimal value keeps.");
 
     /// <summary>
     /// Converts a database value to a .NET value.

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.OData.Edm.Csdl;
 using MorphDB.Core.Abstractions;
+using MorphDB.Core.Infrastructure;
 using MorphDB.Core.Models;
 using MorphDB.Core.Pipeline;
 using MorphDB.Npgsql.Repositories;
@@ -679,7 +680,9 @@ public sealed partial class MorphODataController : ControllerBase
             JsonValueKind.String => element.GetString(),
             JsonValueKind.Number when element.TryGetInt32(out var i) => i,
             JsonValueKind.Number when element.TryGetInt64(out var l) => l,
-            JsonValueKind.Number => element.GetDecimal(),
+            JsonValueKind.Number when ExactNumber.TryRead(element, out var m) => m,
+            // A number no decimal holds as written stays the JSON it is: its column refuses it by name, or keeps it as sent.
+            JsonValueKind.Number => element.Clone(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,

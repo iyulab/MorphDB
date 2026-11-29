@@ -36,6 +36,21 @@ public class WebhookFilterMatcherTests
         WebhookFilterMatcher.Matches(Filter("""{"status":"completed"}"""), null).Should().BeFalse();
     }
 
+    [Theory]
+    // One value, however it is spelled.
+    [InlineData("1e3", "1000.00", true)]
+    [InlineData("0.10", "0.1", true)]
+    // Two values that a floating-point reading takes for one.
+    [InlineData("0.1234567890123456789", "0.1234567890123456780", false)]
+    [InlineData("12345678901234567890.5", "12345678901234567890", false)]
+    public void Matches_Numbers_AreComparedAsWritten(string filter, string row, bool matches)
+    {
+        WebhookFilterMatcher.Matches(Filter($$"""{"amt":{{filter}}}"""), Data($$"""{"amt":{{row}}}""")).Should().Be(matches);
+        WebhookFilterMatcher.Matches(
+            Filter($$"""{"amt":{{filter}}}"""),
+            new Dictionary<string, object?> { ["amt"] = decimal.Parse(row, System.Globalization.CultureInfo.InvariantCulture) }).Should().Be(matches);
+    }
+
     [Fact]
     public void Matches_SingleKeyStringEqual_ReturnsTrue()
     {

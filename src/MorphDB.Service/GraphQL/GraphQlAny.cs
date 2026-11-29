@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MorphDB.Core.Infrastructure;
 
 namespace MorphDB.Service.GraphQL;
 
@@ -58,7 +59,9 @@ internal static class GraphQlAny
         JsonValueKind.False => false,
         JsonValueKind.Number when element.TryGetInt32(out var intVal) => intVal,
         JsonValueKind.Number when element.TryGetInt64(out var longVal) => longVal,
-        JsonValueKind.Number when element.TryGetDecimal(out var decVal) => decVal,
+        JsonValueKind.Number when ExactNumber.TryRead(element, out var decVal) => decVal,
+        // A number no decimal holds as written is handed on as its text; the column it compares with refuses it by name.
+        JsonValueKind.Number => element.GetRawText(),
         JsonValueKind.String => element.GetString(),
         JsonValueKind.Array => element.EnumerateArray().Select(ToFilterValue).ToArray(),
         _ => element.GetRawText(),
@@ -76,7 +79,9 @@ internal static class GraphQlAny
         JsonValueKind.False => false,
         JsonValueKind.Number when element.TryGetInt32(out var intVal) => intVal,
         JsonValueKind.Number when element.TryGetInt64(out var longVal) => longVal,
-        JsonValueKind.Number when element.TryGetDecimal(out var decVal) => decVal,
+        JsonValueKind.Number when ExactNumber.TryRead(element, out var decVal) => decVal,
+        // A number no decimal holds as written stays the JSON it is: its column refuses it by name, or keeps it as sent.
+        JsonValueKind.Number => element.Clone(),
         JsonValueKind.String when element.TryGetGuid(out var guidVal) => guidVal,
         JsonValueKind.String when element.TryGetDateTimeOffset(out var dateVal) => dateVal,
         JsonValueKind.String => element.GetString(),

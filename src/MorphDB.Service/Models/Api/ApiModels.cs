@@ -1955,7 +1955,9 @@ public sealed record HavingConditionApiRequest
     {
         Alias = Alias,
         Operator = ApiModelExtensions.ParseFilterOperator(Operator),
-        Value = ApiModelExtensions.NormalizeJsonValue(Value)!
+        Value = Value is System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } number
+            ? FilterExpressions.HavingNumber(Alias, number)
+            : ApiModelExtensions.NormalizeJsonValue(Value)!
     };
 }
 
@@ -2258,7 +2260,7 @@ public static class ApiModelExtensions
         return element.ValueKind switch
         {
             System.Text.Json.JsonValueKind.String => element.GetString(),
-            System.Text.Json.JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDecimal(),
+            System.Text.Json.JsonValueKind.Number => FilterExpressions.Number(element),
             System.Text.Json.JsonValueKind.True => true,
             System.Text.Json.JsonValueKind.False => false,
             System.Text.Json.JsonValueKind.Null => null,

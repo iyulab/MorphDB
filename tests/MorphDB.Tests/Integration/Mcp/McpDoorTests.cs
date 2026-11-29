@@ -422,6 +422,53 @@ public class McpDoorTests
         result.IsError.Should().BeTrue();
     }
 
+    // A number with more digits than a decimal column's values hold was read rounded and matched the rows of the
+    // value it rounds to; a thousands separator was read out of the number, so 1,5 found the row holding 15.
+    [Fact]
+    public async Task A_decimal_filter_compares_with_the_number_written_or_is_the_tools_error()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var master = RestAs(MasterSecret);
+        var table = $"mcp_dec_{Guid.NewGuid():N}"[..28];
+        (await master.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = table,
+            Columns = [new CreateColumnApiRequest { Name = "amt", Type = "decimal", Nullable = true }],
+        }, ct)).EnsureSuccessStatusCode();
+        foreach (var amount in new[] { 0m, 15m, 1000m })
+        {
+            (await master.PostAsJsonAsync($"/api/data/{table}", new Dictionary<string, object?> { ["amt"] = amount }, ct)).EnsureSuccessStatusCode();
+        }
+
+        await using var client = await McpAs(MasterSecret);
+        var count = new[] { new { function = "count", alias = "n" } };
+
+        async Task<CallToolResult> Records(string filter) => await client.CallToolAsync(
+            "query_records", new Dictionary<string, object?> { ["table"] = table, ["filter"] = new[] { filter } }, cancellationToken: ct);
+        async Task<CallToolResult> Aggregate(string filter) => await client.CallToolAsync(
+            "aggregate", new Dictionary<string, object?> { ["table"] = table, ["aggregates"] = count, ["filter"] = new[] { filter } }, cancellationToken: ct);
+
+        foreach (var spelling in new[] { "1e3", "1000", "1000.00" })
+        {
+            var rows = await Records($"amt:eq:{spelling}");
+            rows.IsError.Should().NotBe(true, Text(rows));
+            rows.StructuredContent!.Value.GetProperty("rows").GetArrayLength().Should().Be(1, spelling);
+
+            var counted = await Aggregate($"amt:eq:{spelling}");
+            counted.IsError.Should().NotBe(true, Text(counted));
+            counted.StructuredContent!.Value.GetProperty("groups")[0].GetProperty("n").GetInt64().Should().Be(1, spelling);
+        }
+
+        foreach (var spelling in new[] { "1e-30", "0.00000000000000000000000000000001", "1,5" })
+        {
+            foreach (var result in new[] { await Records($"amt:eq:{spelling}"), await Aggregate($"amt:eq:{spelling}") })
+            {
+                result.IsError.Should().BeTrue($"'{spelling}' is not a number the column holds");
+                Text(result).Should().Contain("amt").And.Contain(spelling);
+            }
+        }
+    }
+
     private async Task<string> ViewOverAsync(string table, bool materialized = false)
     {
         var view = $"mcpv_{Guid.NewGuid():N}"[..28];

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using MorphDB.Core.Abstractions;
 using MorphDB.Core.Exceptions;
@@ -366,6 +367,12 @@ public sealed class ViewQueryBuilder
     {
         // Filter values cross the API boundary (and JSONB storage) as JsonElement; unwrap so the
         // type checks below quote/render them correctly instead of falling through to ToString().
+        if (value is JsonElement { ValueKind: JsonValueKind.Number } number)
+        {
+            // As written: a JSON number is a PostgreSQL numeric constant, and a CLR reading would round a long one.
+            return number.GetRawText();
+        }
+
         value = JsonValueConverter.ToClrValue(value);
 
         if (value == null)

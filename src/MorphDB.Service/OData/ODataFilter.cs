@@ -1,6 +1,7 @@
 using System.Globalization;
 using MorphDB.Core.Abstractions;
 using MorphDB.Core.Exceptions;
+using MorphDB.Core.Infrastructure;
 
 namespace MorphDB.Service.OData;
 
@@ -227,7 +228,8 @@ internal static class ODataFilter
                 "false" => false,
                 _ when int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) => i,
                 _ when long.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l) => l,
-                _ when decimal.TryParse(token, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) => d,
+                // Only the number as written. One a decimal would round falls through as text, and the column refuses it.
+                _ when ExactNumber.TryParse(token, out var d) => d,
                 _ when Guid.TryParse(token, out var g) => g,
                 // A date or an instant is written bare in OData; the column it is compared with says how it reads.
                 _ when token.Length > 0 && char.IsDigit(token[0]) => token,

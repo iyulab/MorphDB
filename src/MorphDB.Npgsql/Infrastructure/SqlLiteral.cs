@@ -50,9 +50,9 @@ internal static class SqlLiteral
         JsonValueKind.String => Quote(element.GetString()!),
         JsonValueKind.True => "TRUE",
         JsonValueKind.False => "FALSE",
-        JsonValueKind.Number => element.TryGetDecimal(out var m)
-            ? m.ToString(CultureInfo.InvariantCulture)
-            : element.GetDouble().ToString("R", CultureInfo.InvariantCulture),
+        // As written: a JSON number is a PostgreSQL numeric constant, and reading it into a CLR number first
+        // would round one with more digits than that number keeps.
+        JsonValueKind.Number => element.GetRawText(),
         _ => throw Refused(element.ValueKind),
     };
 

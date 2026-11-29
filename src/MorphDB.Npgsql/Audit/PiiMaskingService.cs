@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using MorphDB.Core.Audit;
+using MorphDB.Core.Infrastructure;
 
 namespace MorphDB.Npgsql.Audit;
 
@@ -141,7 +142,8 @@ public sealed partial class PiiMaskingService : IPiiMaskingService
             JsonValueKind.String => MaskValue(fieldName, element.GetString()),
             JsonValueKind.Object => MaskJsonObject(element, depth),
             JsonValueKind.Array => MaskJsonArray(fieldName, element, depth),
-            JsonValueKind.Number => element.GetDecimal(),
+            // Kept as written when no decimal holds it: the audit copy says what was sent, not a rounding of it.
+            JsonValueKind.Number => ExactNumber.TryRead(element, out var number) ? number : element.Clone(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,

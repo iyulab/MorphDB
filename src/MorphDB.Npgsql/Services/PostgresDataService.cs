@@ -530,13 +530,33 @@ public sealed class PostgresDataService : IMorphDataService
             parameterNames.Add(TypeMapper.IsJsonbType(column.DataType) ? $"{paramName}::jsonb" : paramName);
 
             // Convert value to database type
-            var dbValue = TypeMapper.ToDbValue(value, column.DataType);
+            var dbValue = DbValueOf(column, value);
             valuesDict[$"p{paramIndex}"] = dbValue;
 
             paramIndex++;
         }
 
         return (physicalColumns, parameterNames, values);
+    }
+
+    /// <summary>
+    /// The value as its column binds it. One that cannot be read as the column's type is the caller's
+    /// mistake, refused with the column named -- the conversion's own exception named no column and
+    /// answered as a failure of the service.
+    /// </summary>
+    /// <exception cref="ValidationException">The value cannot be read as the column's type.</exception>
+    private static object? DbValueOf(ColumnMetadata column, object? value)
+    {
+        try
+        {
+            return TypeMapper.ToDbValue(value, column.DataType);
+        }
+        catch (Exception e) when (e is FormatException or InvalidOperationException or InvalidCastException or OverflowException)
+        {
+            throw new ValidationException(
+                column.LogicalName,
+                $"the column holds {column.DataType.ToString().ToLowerInvariant()} values; the value given cannot be read as one.");
+        }
     }
 
     private static (List<(string ColumnName, string ParameterName)> SetColumns, dynamic Values) PrepareUpdateParameters(
@@ -565,7 +585,7 @@ public sealed class PostgresDataService : IMorphDataService
             setColumns.Add((column.PhysicalName, paramExpr));
 
             // Convert value to database type
-            var dbValue = TypeMapper.ToDbValue(value, column.DataType);
+            var dbValue = DbValueOf(column, value);
             valuesDict[$"set{paramIndex}"] = dbValue;
 
             paramIndex++;

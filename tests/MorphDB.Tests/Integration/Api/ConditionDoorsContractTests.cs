@@ -32,6 +32,12 @@ public class ConditionDoorsContractTests
         "12345", "007", "true", "2026-10-25", "3f2b8c1d9e7a4b6c8d0e1f2a3b4c5d6e", "3f2b8c0a-9d4e-4f1a-a1b2-c3d4e5f60718", "1e5", "-0", "ten",
     ];
 
+    /// <summary>The <c>amt</c> of the first rows, in the order of <see cref="CodeRows"/>; the rest hold none.</summary>
+    private static readonly string[] Amounts = ["0", "15", "1.5", "1000", "0.1", "0.1234567890123456789012345678"];
+
+    /// <summary>A JSON number spelled as given — a serializer would respell it before it left.</summary>
+    private static JsonElement Number(string written) => JsonElement.Parse(written);
+
     private static readonly string[] ValuelessOperators = ["gt", "gte", "lt", "lte", "contains"];
 
     private static readonly string[] TableColumns = ["code", "qty", "due", "flag", "ref", "amt"];
@@ -128,6 +134,107 @@ public class ConditionDoorsContractTests
         }
     }
 
+    /// <summary>
+    /// A decimal column compares with the number as written, however it is spelled — as text or as a number — and
+    /// reads back a value at the edge of what it holds.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Doors))]
+    public async Task A_decimal_column_compares_with_the_number_written_however_it_is_spelled(string door)
+    {
+        var table = await SeedAsync();
+
+        foreach (var spelling in new[] { "1e3", "1000", "1000.00", "1E+3" })
+        {
+            (await AskAsync(door, table, new Cond("amt", "eq", spelling))).Should().Be(Answer.Rows(1), $"{door}: amt eq \"{spelling}\"");
+            (await AskAsync(door, table, new Cond("amt", "eq", Number(spelling)))).Should().Be(Answer.Rows(1), $"{door}: amt eq {spelling}");
+        }
+
+        foreach (var (spelling, rows) in new[] { ("-0", 1), ("0.10", 1), (Amounts[5], 1), ("15", 1), ("0.5", 0) })
+        {
+            (await AskAsync(door, table, new Cond("amt", "eq", spelling))).Should().Be(Answer.Rows(rows), $"{door}: amt eq \"{spelling}\"");
+            (await AskAsync(door, table, new Cond("amt", "eq", Number(spelling)))).Should().Be(Answer.Rows(rows), $"{door}: amt eq {spelling}");
+        }
+
+        (await AskAsync(door, table, new Cond("amt", "in", new object[] { Number("1e3"), Number("0.10") }))).Should().Be(Answer.Rows(2), $"{door}: amt in");
+    }
+
+    /// <summary>
+    /// A number with more digits than a decimal column's values hold is refused. Read rounded, it matched the rows of
+    /// the value it rounds to: a number below the smallest step found every row holding zero.
+    /// <para>
+    /// A view hands a value to PostgreSQL as text, which compares it as written: it has no rounded reading to refuse,
+    /// and answers with the rows that hold the number — none.
+    /// </para>
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Doors))]
+    public async Task A_number_a_decimal_column_would_round_is_refused_not_compared_rounded(string door)
+    {
+        var table = await SeedAsync();
+
+        if (door == "view")
+        {
+            foreach (var spelling in new[] { "1e-30", "0.00000000000000000000000000000001", "9.9999999999999999999999999999" })
+            {
+                (await AskAsync(door, table, new Cond("amt", "eq", spelling))).Should().Be(Answer.Rows(0), $"{door}: amt eq \"{spelling}\"");
+            }
+
+            return;
+        }
+
+        foreach (var spelling in new[] { "1e-30", "0.00000000000000000000000000000001", "9.9999999999999999999999999999", "123456789012345678901234567890.5" })
+        {
+            (await AskAsync(door, table, new Cond("amt", "eq", spelling))).Should().Be(Answer.Refused, $"{door}: amt eq \"{spelling}\"");
+            (await AskAsync(door, table, new Cond("amt", "eq", Number(spelling)))).Should().Be(Answer.Refused, $"{door}: amt eq {spelling}");
+            (await AskAsync(door, table, new Cond("amt", "gte", Number(spelling)))).Should().Be(Answer.Refused, $"{door}: amt gte {spelling}");
+        }
+
+        if (door != "odata")
+        {
+            (await AskAsync(door, table, new Cond("amt", "in", new object[] { Number("1e3"), Number("1e-30") }))).Should().Be(Answer.Refused, $"{door}: amt in");
+        }
+    }
+
+    /// <summary>A thousands separator is not part of a number: <c>1,5</c> is refused, where it used to match the row holding 15.</summary>
+    [Theory]
+    [MemberData(nameof(Doors))]
+    public async Task A_number_written_with_a_thousands_separator_is_refused(string door)
+    {
+        var table = await SeedAsync();
+
+        (await AskAsync(door, table, new Cond("amt", "eq", "1,5"))).Should().Be(Answer.Refused, $"{door}: amt eq 1,5");
+        (await AskAsync(door, table, new Cond("amt", "eq", "1,000"))).Should().Be(Answer.Refused, $"{door}: amt eq 1,000");
+    }
+
+    /// <summary>
+    /// A having value is a number too: one with more digits than a decimal keeps is refused, where it was compared as
+    /// the value it rounds to — a count above <c>1e-30</c> was answered as a count above zero.
+    /// </summary>
+    [Theory]
+    [InlineData("rest", "9.0", true)]
+    [InlineData("rest", "1e1", true)]
+    [InlineData("rest", "1e-30", false)]
+    [InlineData("rest", "9.00000000000000000000000000001", false)]
+    [InlineData("graphql", "9.0", true)]
+    [InlineData("graphql", "1e1", true)]
+    [InlineData("graphql", "1e-30", false)]
+    [InlineData("graphql", "9.00000000000000000000000000001", false)]
+    public async Task A_having_value_a_decimal_would_round_is_refused(string door, string number, bool answered)
+    {
+        var table = await SeedAsync();
+
+        var answer = door == "rest"
+            ? FromHttp(await _client.PostAsync($"/api/data/{table}/aggregate", new StringContent(
+                $$"""{"aggregations":[{"function":"count","alias":"n"}],"having":[{"alias":"n","operator":"lte","value":{{number}}}]}""",
+                Encoding.UTF8, "application/json"), Ct), Count("data"))
+            : await GraphQlAsync(
+                $$"""query { aggregate(table: "{{table}}", aggregations: [{ function: COUNT, alias: "n" }], having: [{ alias: "n", operator: "lte", value: {{number}} }]) { data } }""",
+                data => data.GetProperty("aggregate").GetProperty("data").GetArrayLength());
+
+        answer.Should().Be(answered ? Answer.Rows(1) : Answer.Refused, $"{door}: having n lte {number}");
+    }
+
     /// <summary>A condition that compares with a value but names none cannot be answered; dropping it would widen the answer.</summary>
     [Theory]
     [MemberData(nameof(Doors))]
@@ -199,7 +306,12 @@ public class ConditionDoorsContractTests
         }
 
         var set = string.Concat(table.Split('_').Select(p => p.Length > 0 ? char.ToUpperInvariant(p[0]) + p[1..].ToLowerInvariant() : p));
-        var literal = cond.Value is string text ? $"'{text}'" : Convert.ToString(cond.Value, System.Globalization.CultureInfo.InvariantCulture)!;
+        var literal = cond.Value switch
+        {
+            string text => $"'{text}'",
+            JsonElement number => number.GetRawText(),
+            var other => Convert.ToString(other, System.Globalization.CultureInfo.InvariantCulture)!,
+        };
         var response = await _client.GetAsync($"/odata/{set}?$filter={Uri.EscapeDataString($"{cond.Column} {op} {literal}")}", Ct);
         return FromHttp(response, Count("value"));
     }
@@ -219,6 +331,7 @@ public class ConditionDoorsContractTests
         object[] list => $"{cond.Column}:{cond.Op}:{JsonSerializer.Serialize(list)}",
         string text => $"{cond.Column}:{cond.Op}:{text}",
         bool flag => $"{cond.Column}:{cond.Op}:{(flag ? "true" : "false")}",
+        JsonElement number => $"{cond.Column}:{cond.Op}:{number.GetRawText()}",
         var other => $"{cond.Column}:{cond.Op}:{Convert.ToString(other, System.Globalization.CultureInfo.InvariantCulture)}",
     };
 
@@ -329,7 +442,12 @@ public class ConditionDoorsContractTests
         }, Ct)).EnsureSuccessStatusCode();
 
         // qty is 1..9 in the order of CodeRows, so "qty in [1, 2]" names the first two codes.
-        var rows = CodeRows.Select((code, i) => new Dictionary<string, object?> { ["code"] = code, ["qty"] = i + 1 }).ToArray();
+        var rows = CodeRows.Select((code, i) => new Dictionary<string, object?>
+        {
+            ["code"] = code,
+            ["qty"] = i + 1,
+            ["amt"] = i < Amounts.Length ? Number(Amounts[i]) : null,
+        }).ToArray();
         (await _client.PostAsJsonAsync($"/api/batch/data/{table}/insert", rows, Ct)).EnsureSuccessStatusCode();
         return table;
     }

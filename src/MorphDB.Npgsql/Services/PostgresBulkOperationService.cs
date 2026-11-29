@@ -7,6 +7,7 @@ using ClosedXML.Excel;
 using Dapper;
 using MorphDB.Core.Abstractions;
 using MorphDB.Core.Exceptions;
+using MorphDB.Core.Infrastructure;
 using MorphDB.Core.Models;
 using MorphDB.Core.Pipeline;
 using MorphDB.Core.Security;
@@ -1083,7 +1084,8 @@ public sealed class PostgresBulkOperationService : IBulkOperationService, IBulkJ
             {
                 MorphDataType.Integer => int.Parse(normalized, CultureInfo.InvariantCulture),
                 MorphDataType.BigInteger => long.Parse(normalized, CultureInfo.InvariantCulture),
-                MorphDataType.Decimal => decimal.Parse(normalized, CultureInfo.InvariantCulture),
+                // Only a number a decimal holds as written; one it would round is left for the pipeline to refuse.
+                MorphDataType.Decimal => ExactNumber.TryParse(normalized, out var exact) ? exact : (object)normalized,
                 MorphDataType.Boolean => bool.Parse(normalized),
                 MorphDataType.Date or MorphDataType.DateTime or MorphDataType.Time
                     or MorphDataType.CreatedTime or MorphDataType.ModifiedTime

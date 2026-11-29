@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Dapper;
 using MorphDB.Core.Abstractions;
 using MorphDB.Core.Exceptions;
@@ -636,7 +637,10 @@ public sealed class PostgresViewManager : IViewManager
         public string Add(object? value)
         {
             var name = $"f{_values.Count}";
-            _values.Add((name, Text(JsonValueConverter.ToClrValue(value))));
+            // A JSON number goes as written; a CLR reading would round one with more digits than it keeps.
+            _values.Add((name, value is JsonElement { ValueKind: JsonValueKind.Number } number
+                ? number.GetRawText()
+                : Text(JsonValueConverter.ToClrValue(value))));
             return "@" + name;
         }
 

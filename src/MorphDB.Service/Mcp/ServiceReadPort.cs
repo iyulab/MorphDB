@@ -64,7 +64,7 @@ internal sealed class ServiceReadPort(
             var result = await aggregationService.AggregateAsync(projectId, query.Table, request, cancellationToken);
             return new McpAggregation(result.Data, result.TotalGroups, query.MaxGroups);
         }
-        catch (Exception e) when (e is ArgumentException or NotFoundException)
+        catch (Exception e) when (e is ArgumentException or NotFoundException or ValidationException)
         {
             throw new MorphReadRefusedException(e.Message, e);
         }
@@ -110,7 +110,7 @@ internal sealed class ServiceReadPort(
                 cancellationToken);
             return new McpRecordPage(read.Rows, read.HasNext, read.Number, read.Size);
         }
-        catch (Exception e) when (e is ArgumentException or NotFoundException)
+        catch (Exception e) when (e is ArgumentException or NotFoundException or ValidationException)
         {
             throw new MorphReadRefusedException(e.Message, e);
         }
@@ -159,7 +159,7 @@ internal sealed class ServiceReadPort(
                 materialized ? read.Metadata!.LastRefreshedAt : null,
                 materialized && read.Metadata!.IsStale);
         }
-        catch (Exception e) when (e is ArgumentException or NotFoundException)
+        catch (Exception e) when (e is ArgumentException or NotFoundException or ValidationException)
         {
             throw new MorphReadRefusedException(e.Message, e);
         }

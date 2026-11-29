@@ -100,7 +100,7 @@ internal static class FilterExpressions
     /// </summary>
     public static object ListElement(System.Text.Json.JsonElement element) => element.ValueKind switch
     {
-        System.Text.Json.JsonValueKind.Number => element.TryGetInt64(out var integral) ? integral : element.GetDecimal(),
+        System.Text.Json.JsonValueKind.Number => Number(element),
         System.Text.Json.JsonValueKind.True => true,
         System.Text.Json.JsonValueKind.False => false,
         System.Text.Json.JsonValueKind.String => element.GetString()!,
@@ -108,6 +108,26 @@ internal static class FilterExpressions
             $"A list of values holds numbers, strings and booleans, and this one holds a JSON {element.ValueKind.ToString().ToLowerInvariant()}; " +
             "an empty column is matched with isnull."),
     };
+
+    /// <summary>
+    /// A JSON number of a condition: an integer, or a decimal that holds it as written. A number no decimal holds —
+    /// more digits than it keeps, smaller than its smallest step — is handed on as the text it was written as, so the
+    /// column it is compared with refuses it by name instead of matching the rows of the value it would round to.
+    /// </summary>
+    public static object Number(System.Text.Json.JsonElement element) =>
+        element.TryGetInt64(out var integral) ? integral
+        : MorphDB.Core.Infrastructure.ExactNumber.TryRead(element, out var exact) ? exact
+        : element.GetRawText();
+
+    /// <summary>
+    /// A JSON number an aggregate named <paramref name="alias"/> is compared with. An aggregate has no column to
+    /// refuse a number no decimal holds, so it is refused here rather than compared as the value it rounds to.
+    /// </summary>
+    /// <exception cref="ArgumentException">The number has more digits than a decimal keeps.</exception>
+    public static object HavingNumber(string alias, System.Text.Json.JsonElement element) =>
+        Number(element) is var number && number is not string
+            ? number
+            : throw new ArgumentException($"The value of the having condition on '{alias}' ({element.GetRawText()}) has more digits than a decimal value keeps.");
 
     /// <summary>
     /// A value as its text, quotes taken off a quoted one. What type it is is the column's to say: the statement reads

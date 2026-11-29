@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using MorphDB.Core.Infrastructure;
 
 namespace MorphDB.Service.Realtime;
 
@@ -101,11 +102,23 @@ internal static class WebhookFilterMatcher
         return filterValue.ValueKind switch
         {
             JsonValueKind.String => filterValue.GetString() == dataElement.GetString(),
-            JsonValueKind.Number => filterValue.GetDouble() == dataElement.GetDouble(),
+            JsonValueKind.Number => SameNumber(filterValue, dataElement),
             JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null => true,
             _ => false,
         };
     }
+
+    /// <summary>
+    /// Two numbers are compared as the decimals that hold them as written, so two values that differ past the
+    /// digits a floating-point number keeps are not taken for one. A number no decimal holds equals none that one does.
+    /// </summary>
+    private static bool SameNumber(JsonElement left, JsonElement right) =>
+        (ExactNumber.TryRead(left, out var a), ExactNumber.TryRead(right, out var b)) switch
+        {
+            (true, true) => a == b,
+            (false, false) => left.GetDouble() == right.GetDouble(),
+            _ => false,
+        };
 
     private static readonly JsonSerializerOptions WireOptions = JsonSerializerOptions.Web;
 }

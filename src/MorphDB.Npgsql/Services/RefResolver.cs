@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MorphDB.Core.Infrastructure;
 using MorphDB.Core.Models;
 
 namespace MorphDB.Npgsql.Services;
@@ -101,12 +102,22 @@ public sealed partial class RefResolver : IRefResolver
             JsonValueKind.Object => ResolveJsonObject(element),
             JsonValueKind.Array => element.EnumerateArray().Select(e => ResolveJsonElement(e)).ToList(),
             JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+            JsonValueKind.Number => Number(element),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             _ => null
         };
     }
+
+    /// <summary>
+    /// A JSON number as the value it is worth: an integer, or a decimal that holds it as written. A
+    /// floating-point reading keeps some fifteen digits, so a longer number was stored rounded. A number
+    /// no decimal holds stays the JSON it is -- its column refuses it by name, or keeps it as sent.
+    /// </summary>
+    private static object Number(JsonElement element) =>
+        element.TryGetInt64(out var integer) ? integer
+        : ExactNumber.TryRead(element, out var exact) ? exact
+        : element.Clone();
 
     /// <summary>
     /// Resolves values within a JsonElement object.
@@ -161,7 +172,7 @@ public sealed partial class RefResolver : IRefResolver
         return element.ValueKind switch
         {
             JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+            JsonValueKind.Number => Number(element),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,

@@ -263,7 +263,9 @@ public sealed class MorphDbQuery
             {
                 Alias = h.Alias,
                 Operator = ApiModelExtensions.ParseFilterOperator(h.Operator),
-                Value = GraphQlAny.ToRuntimeValue(h.Value) ?? 0
+                Value = h.Value.ValueKind == JsonValueKind.Number
+                    ? FilterExpressions.HavingNumber(h.Alias, h.Value)
+                    : GraphQlAny.ToRuntimeValue(h.Value) ?? 0
             }).ToList(),
             OrderBy = orderBy?.Select(o => new AggregationOrderBy
             {
