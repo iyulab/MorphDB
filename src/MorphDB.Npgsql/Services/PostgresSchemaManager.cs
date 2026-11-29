@@ -61,6 +61,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
         CancellationToken cancellationToken = default)
     {
         LogicalNameValidator.ValidateEntityName(request.LogicalName, "Table");
+        EnsureColumnNamesDiffer(request.Columns);
 
         var tableId = Guid.NewGuid();
 
@@ -78,6 +79,24 @@ public sealed class PostgresSchemaManager : ISchemaManager
         return await InUnitAsync(
             (connection, transaction) => ApplyTableAsync(plan, connection, transaction, cancellationToken),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// A table is declared with each column once. A name given twice is a name that is taken — what adding a
+    /// column that already exists answers, and by the same rule: names that differ only by case are one name.
+    /// Left to PostgreSQL, the statement failed with the column's physical name in the error.
+    /// </summary>
+    /// <exception cref="DuplicateNameException">Two columns of the request have one name.</exception>
+    private static void EnsureColumnNamesDiffer(IReadOnlyList<CreateColumnRequest> columns)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in columns)
+        {
+            if (!seen.Add(column.LogicalName))
+            {
+                throw new DuplicateNameException("Column", column.LogicalName);
+            }
+        }
     }
 
     private async Task EnsureTableNameFreeAsync(Guid projectId, string logicalName, CancellationToken cancellationToken)

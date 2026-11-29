@@ -118,7 +118,7 @@ public sealed class SchemaController : ControllerBase
         {
             return Conflict(new ErrorResponse
             {
-                Error = "DuplicateTable",
+                Error = ex.EntityType == "Column" ? "DuplicateColumn" : "DuplicateTable",
                 Message = ex.Message,
                 Code = ex.ErrorCode
             });
