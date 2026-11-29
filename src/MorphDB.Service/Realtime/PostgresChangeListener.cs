@@ -397,7 +397,7 @@ public sealed partial class PostgresChangeListener : BackgroundService
     /// two subscribers with the same key see the same rows.
     /// </summary>
     private static string CallerKey(SecurityContext caller) => string.Join('\u001f',
-        caller.ProjectId, caller.UserId, caller.Role, caller.Email, caller.IsAuthenticated, caller.BypassRls,
+        caller.ProjectId, caller.UserId, caller.Role, caller.Email, caller.IsAuthenticated, caller.BypassRls, caller.Credential,
         string.Join('\u001e', caller.Claims.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => $"{c.Key}={c.Value}")));
 
     private async Task BroadcastRecordDeletedAsync(string groupName, DatabaseChangeEvent changeEvent)

@@ -51,6 +51,18 @@ public sealed class MorphConnectionFactory
     public const string ClaimsSetting = "morphdb.claims";
 
     /// <summary>
+    /// The kind of credential the caller was authenticated by: <see cref="TokenCredential"/>,
+    /// <see cref="SecretCredential"/>, or empty when none was checked or there is no caller.
+    /// </summary>
+    public const string CredentialSetting = "morphdb.credential";
+
+    /// <summary>What <see cref="CredentialSetting"/> holds for a caller authenticated by a token.</summary>
+    public const string TokenCredential = "token";
+
+    /// <summary>What <see cref="CredentialSetting"/> holds for a caller authenticated by a secret.</summary>
+    public const string SecretCredential = "secret";
+
+    /// <summary>
     /// The role a connection switches to when its caller bypasses row-level security, unless the
     /// host names another. It logs in to nothing and needs no <c>BYPASSRLS</c>: it passes because no
     /// policy names it. The login role must be a member of it.
@@ -61,7 +73,7 @@ public sealed class MorphConnectionFactory
         $"SELECT set_config('{ProjectIdSetting}', $1, false), set_config('{UserIdSetting}', $2, false), " +
         $"set_config('{RoleSetting}', $3, false), set_config('{EmailSetting}', $4, false), " +
         $"set_config('{IsAuthenticatedSetting}', $5, false), set_config('{ClaimsSetting}', $6, false), " +
-        "set_config('role', $7, false)";
+        $"set_config('{CredentialSetting}', $8, false), set_config('role', $7, false)";
 
     private const string NoClaims = "{}";
 
@@ -149,6 +161,7 @@ public sealed class MorphConnectionFactory
             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = context?.IsAuthenticated == true ? "true" : "false" });
             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = ClaimsOf(context) });
             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = context?.BypassRls == true ? BypassRole : LoginRole });
+            command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = CredentialOf(context) });
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return connection;
         }
@@ -158,6 +171,13 @@ public sealed class MorphConnectionFactory
             throw;
         }
     }
+
+    private static string CredentialOf(SecurityContext? context) => context?.Credential switch
+    {
+        CallerCredential.Token => TokenCredential,
+        CallerCredential.Secret => SecretCredential,
+        _ => string.Empty,
+    };
 
     private static string ProjectOf(SecurityContext? context)
         => context is null || context.ProjectId == Guid.Empty ? string.Empty : context.ProjectId.ToString();

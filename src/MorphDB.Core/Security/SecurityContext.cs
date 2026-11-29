@@ -33,6 +33,14 @@ public sealed class SecurityContext
     public bool IsAuthenticated { get; set; }
 
     /// <summary>
+    /// Gets or sets the kind of credential the caller was authenticated by. It says how the caller
+    /// came in, not who it is: a secret and a token both leave <see cref="IsAuthenticated"/> set, and
+    /// only this tells them apart. A table with no active row-level security policy is closed to a
+    /// caller that came in with a token.
+    /// </summary>
+    public CallerCredential Credential { get; set; }
+
+    /// <summary>
     /// Gets or sets who is acting for the end-user, when the caller's token says so: the subject of its
     /// <c>act</c> claim (RFC 8693 §4.1) — the party a token exchange issued the token to, acting on behalf
     /// of <see cref="UserId"/>. Of a nested chain, the outermost: the party acting now.
@@ -94,6 +102,23 @@ public sealed class SecurityContext
 
         return Principal?.FindFirst(claimType)?.Value;
     }
+}
+
+/// <summary>
+/// The kind of credential a caller was authenticated by.
+/// </summary>
+public enum CallerCredential
+{
+    /// <summary>
+    /// No credential was checked: an in-process caller, or a request to a service that enforces none.
+    /// </summary>
+    None = 0,
+
+    /// <summary>A connection secret — the master secret or an issued one.</summary>
+    Secret = 1,
+
+    /// <summary>A person's access token from an issuer the deployment trusts.</summary>
+    Token = 2,
 }
 
 /// <summary>

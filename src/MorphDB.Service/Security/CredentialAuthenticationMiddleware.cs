@@ -125,6 +125,7 @@ public sealed class CredentialAuthenticationMiddleware
         {
             ProjectId = requestedProject,
             IsAuthenticated = true,
+            Credential = CallerCredential.Secret,
             // Only the injected master secret bypasses row-level security. An issued secret is
             // subject to the same policies an anonymous caller is, with {{role}} now filled in.
             BypassRls = string.Equals(secret.Role, SecretRoles.Master, StringComparison.Ordinal),
@@ -170,6 +171,7 @@ public sealed class CredentialAuthenticationMiddleware
         {
             ProjectId = securityContextAccessor.ContextOrNull?.ProjectId ?? Guid.Empty,
             IsAuthenticated = true,
+            Credential = CallerCredential.Token,
             BypassRls = false,
             Role = role,
             UserId = principal.FindFirst(JwtRegisteredClaimNames.Sub)?.Value,

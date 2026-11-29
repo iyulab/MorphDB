@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using MorphDB.Core.Security;
+using MorphDB.Npgsql.Infrastructure;
 
 namespace MorphDB.Npgsql.Security;
 
@@ -25,6 +26,7 @@ internal static class SecurityContextSnapshot
     private const string ActedBy = "actedBy";
     private const string IsAuthenticated = "isAuthenticated";
     private const string BypassRls = "bypassRls";
+    private const string Credential = "credential";
     private const string Claims = "claims";
 
     /// <summary>The context as JSON, or <c>null</c> when there is no context to store.</summary>
@@ -46,6 +48,12 @@ internal static class SecurityContextSnapshot
             writer.WriteString(ActedBy, context.ActedBy);
             writer.WriteBoolean(IsAuthenticated, context.IsAuthenticated);
             writer.WriteBoolean(BypassRls, context.BypassRls);
+            writer.WriteString(Credential, context.Credential switch
+            {
+                CallerCredential.Token => MorphConnectionFactory.TokenCredential,
+                CallerCredential.Secret => MorphConnectionFactory.SecretCredential,
+                _ => null,
+            });
 
             writer.WriteStartObject(Claims);
             foreach (var (name, value) in context.Claims)
@@ -95,6 +103,7 @@ internal static class SecurityContextSnapshot
                 ActedBy = StringOf(root, ActedBy),
                 IsAuthenticated = BooleanOf(root, IsAuthenticated),
                 BypassRls = BooleanOf(root, BypassRls),
+                Credential = CredentialOf(root),
             };
 
             if (root.TryGetProperty(Claims, out var claims) && claims.ValueKind != JsonValueKind.Null)
@@ -113,6 +122,16 @@ internal static class SecurityContextSnapshot
             throw new JsonException("A stored security context has a member of the wrong type.", ex);
         }
     }
+
+    // A kind this version does not know is not read as no credential at all: that would let the
+    // work into a table its requester could not read.
+    private static CallerCredential CredentialOf(JsonElement root) => StringOf(root, Credential) switch
+    {
+        null => CallerCredential.None,
+        MorphConnectionFactory.TokenCredential => CallerCredential.Token,
+        MorphConnectionFactory.SecretCredential => CallerCredential.Secret,
+        var other => throw new JsonException($"A stored security context names a credential this version does not know: '{other}'."),
+    };
 
     private static string? StringOf(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) ? value.GetString() : null;

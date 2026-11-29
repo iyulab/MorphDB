@@ -67,7 +67,8 @@ public class MorphConnectionFactoryTests
             Email: string.Empty,
             IsAuthenticated: "false",
             Claims: "{}",
-            ActingRole: TestPostgres.ServiceRole),
+            ActingRole: TestPostgres.ServiceRole,
+            Credential: string.Empty),
             "a statement nobody asked for must look like nobody to a policy, not like the last caller or like the service");
     }
 
@@ -93,6 +94,31 @@ public class MorphConnectionFactoryTests
         session.ProjectId.Should().BeEmpty();
         session.Role.Should().BeEmpty();
         session.IsAuthenticated.Should().Be("false");
+    }
+
+    // A policy cannot tell a token from a secret by anything else the session carries: both are
+    // authenticated, and either may have a role and an id.
+    [Theory]
+    [InlineData(CallerCredential.Token, "token")]
+    [InlineData(CallerCredential.Secret, "secret")]
+    [InlineData(CallerCredential.None, "")]
+    public async Task A_caller_connection_says_which_kind_of_credential_the_caller_came_in_with(
+        CallerCredential credential, string written)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var caller = new SecurityContext
+        {
+            ProjectId = Guid.NewGuid(),
+            UserId = "user-42",
+            IsAuthenticated = true,
+            Credential = credential,
+        };
+
+        var session = await UnderAsync(caller, () => ReadSessionAsync(_fixture.Connections.OpenAsync(ct), ct));
+        session.Credential.Should().Be(written);
+
+        var system = await UnderAsync(caller, () => ReadSessionAsync(_fixture.Connections.OpenSystemAsync(ct), ct));
+        system.Credential.Should().BeEmpty("bookkeeping is nobody's request, whoever triggered it");
     }
 
     [Fact]
@@ -199,7 +225,8 @@ public class MorphConnectionFactoryTests
                    current_setting('{MorphConnectionFactory.EmailSetting}', true),
                    current_setting('{MorphConnectionFactory.IsAuthenticatedSetting}', true),
                    current_setting('{MorphConnectionFactory.ClaimsSetting}', true),
-                   current_user::text
+                   current_user::text,
+                   current_setting('{MorphConnectionFactory.CredentialSetting}', true)
             """,
             connection);
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -212,7 +239,8 @@ public class MorphConnectionFactoryTests
             reader.GetString(3),
             reader.GetString(4),
             reader.GetString(5),
-            reader.GetString(6));
+            reader.GetString(6),
+            reader.GetString(7));
     }
 
     private static async Task<(int Backend, string? UserId)> ReadBackendAndUserAsync(
@@ -235,5 +263,6 @@ public class MorphConnectionFactoryTests
         string Email,
         string IsAuthenticated,
         string Claims,
-        string ActingRole);
+        string ActingRole,
+        string Credential);
 }
