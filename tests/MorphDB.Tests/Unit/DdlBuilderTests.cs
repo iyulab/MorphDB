@@ -526,6 +526,46 @@ public class DdlBuilderTests
             .Which.ErrorCode.Should().Be("INVALID_DEFAULT");
     }
 
+    private static ColumnMetadata ColumnWithDefault(MorphDataType type, string defaultValue) => new()
+    {
+        LogicalName = "col",
+        PhysicalName = "col",
+        DataType = type,
+        NativeType = "numeric",
+        DefaultValue = defaultValue
+    };
+
+    [Theory]
+    [InlineData(MorphDataType.Integer, "0", "0")]
+    [InlineData(MorphDataType.Integer, " -5 ", "-5")]
+    [InlineData(MorphDataType.BigInteger, "9223372036854775807", "9223372036854775807")]
+    [InlineData(MorphDataType.Decimal, "0.10", "0.10")]
+    [InlineData(MorphDataType.Decimal, "1e3", "1e3")]
+    [InlineData(MorphDataType.Boolean, "TRUE", "true")]
+    [InlineData(MorphDataType.Boolean, "0", "false")]
+    public void FromMetadata_ShouldEmitANumberOrBooleanDefaultItsColumnHolds(MorphDataType type, string declared, string expected) =>
+        ColumnDefinition.FromMetadata(ColumnWithDefault(type, declared)).DefaultExpression.Should().Be(expected);
+
+    [Theory]
+    // A number or boolean default reaches the DDL unquoted, so only a number or a boolean may take that path.
+    [InlineData(MorphDataType.Integer, "0; DROP TABLE t")]
+    [InlineData(MorphDataType.Integer, "1.5")]
+    [InlineData(MorphDataType.Integer, "2147483648")]
+    [InlineData(MorphDataType.BigInteger, "many")]
+    [InlineData(MorphDataType.Boolean, "true; DROP TABLE t")]
+    [InlineData(MorphDataType.Decimal, "0, extra TEXT")]
+    [InlineData(MorphDataType.Decimal, "1,5")]
+    // More digits than a value of the column keeps: every row that took the default would hold another number.
+    [InlineData(MorphDataType.Decimal, "1e-30")]
+    [InlineData(MorphDataType.Decimal, "9.9999999999999999999999999999")]
+    public void FromMetadata_ShouldRejectANumberOrBooleanDefaultItsColumnDoesNotHold(MorphDataType type, string declared)
+    {
+        var act = () => ColumnDefinition.FromMetadata(ColumnWithDefault(type, declared));
+
+        act.Should().Throw<SchemaException>()
+            .Which.ErrorCode.Should().Be("INVALID_DEFAULT");
+    }
+
     [Fact]
     public void FromMetadata_ShouldQuoteLiteralDefaults()
     {

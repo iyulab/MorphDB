@@ -361,7 +361,7 @@ public sealed partial class FormulaParser
         var numStr = sb.ToString();
         if (hasDecimal)
         {
-            if (decimal.TryParse(numStr, out var decVal))
+            if (decimal.TryParse(numStr, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var decVal))
             {
                 return new LiteralNode { Value = decVal, Type = LiteralType.DecimalLiteral };
             }

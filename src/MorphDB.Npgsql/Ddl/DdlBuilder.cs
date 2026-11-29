@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using MorphDB.Core.Exceptions;
+using MorphDB.Core.Infrastructure;
 using MorphDB.Core.Models;
 using MorphDB.Npgsql.Infrastructure;
 
@@ -1212,20 +1213,32 @@ public sealed record ColumnDefinition
             return keyword;
         }
 
-        // Numeric types - return as-is
+        // A number reaches the DDL unquoted, so it has to be one -- and one a value of the column holds: a
+        // decimal default with more digits than a value keeps would give every row that took it another number.
         if (dataType is MorphDataType.Integer or MorphDataType.BigInteger or MorphDataType.Decimal)
         {
-            return value;
+            var number = value.Trim();
+            var held = dataType switch
+            {
+                MorphDataType.Integer => int.TryParse(number, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _),
+                MorphDataType.BigInteger => long.TryParse(number, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _),
+                _ => ExactNumber.TryParse(number, out _),
+            };
+            return held
+                ? number
+                : throw new SchemaException(
+                    "INVALID_DEFAULT",
+                    $"Default '{value}' is not a number a {dataType.ToString().ToLowerInvariant()} column holds.");
         }
 
-        // Boolean type
+        // A boolean reaches the DDL unquoted too.
         if (dataType is MorphDataType.Boolean)
         {
-            return value.ToLowerInvariant() switch
+            return value.Trim().ToLowerInvariant() switch
             {
                 "true" or "1" => "true",
                 "false" or "0" => "false",
-                _ => value
+                _ => throw new SchemaException("INVALID_DEFAULT", $"Default '{value}' is not a boolean; use true or false."),
             };
         }
 

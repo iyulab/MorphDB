@@ -1,3 +1,5 @@
+using System.Globalization;
+using MorphDB.Core.Infrastructure;
 using MorphDB.Core.Models;
 using MorphDB.Core.Pipeline;
 
@@ -61,9 +63,10 @@ public sealed class DefaultValueApplier : ITransformer
         {
             MorphDataType.Text or MorphDataType.LongText or MorphDataType.Email or MorphDataType.Url or MorphDataType.Phone
                 => defaultValue,
-            MorphDataType.Integer => int.TryParse(defaultValue, out var i) ? i : null,
-            MorphDataType.BigInteger => long.TryParse(defaultValue, out var l) ? l : null,
-            MorphDataType.Decimal => decimal.TryParse(defaultValue, out var d) ? d : null,
+            // Read as the declaration reads them: in the invariant culture, and a decimal only as written.
+            MorphDataType.Integer => int.TryParse(defaultValue, NumberStyles.AllowLeadingSign | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out var i) ? i : null,
+            MorphDataType.BigInteger => long.TryParse(defaultValue, NumberStyles.AllowLeadingSign | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out var l) ? l : null,
+            MorphDataType.Decimal => ExactNumber.TryParse(defaultValue, out var d) ? d : null,
             MorphDataType.Boolean => bool.TryParse(defaultValue, out var b) ? b : null,
             MorphDataType.Uuid => Guid.TryParse(defaultValue, out var g) ? g : null,
             MorphDataType.Date or MorphDataType.DateTime =>
@@ -151,7 +154,7 @@ public sealed class DefaultValueApplier : ITransformer
 
     private static bool TryResolveOperand(string operand, IDictionary<string, object?> data, out decimal value)
     {
-        if (decimal.TryParse(operand, System.Globalization.CultureInfo.InvariantCulture, out value))
+        if (decimal.TryParse(operand, ExactNumber.Written, CultureInfo.InvariantCulture, out value))
         {
             return true;
         }
@@ -160,7 +163,7 @@ public sealed class DefaultValueApplier : ITransformer
         {
             try
             {
-                value = Convert.ToDecimal(fieldValue, System.Globalization.CultureInfo.InvariantCulture);
+                value = Convert.ToDecimal(fieldValue, CultureInfo.InvariantCulture);
                 return true;
             }
             catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException)
