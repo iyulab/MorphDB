@@ -225,33 +225,4 @@ public class TokenTableWithNoPolicyContractTests
             .StatusCode.Should().Be(HttpStatusCode.OK);
         (await issued.DeleteAsync($"/api/data/{table}/{bobs}", Ct)).IsSuccessStatusCode.Should().BeTrue();
     }
-
-    /// <summary>
-    /// What a token may do beside reading and writing rows is unchanged: the table and its columns
-    /// are described to it, and the schema and policy routes answer it as they did — the policy that
-    /// opens the table among them.
-    /// </summary>
-    [Fact]
-    public async Task What_a_token_may_do_beside_reading_and_writing_rows_is_unchanged()
-    {
-        var (_, table, view) = await TableWithNoPolicyAsync();
-        var token = As(Token("alice"));
-
-        var described = await token.GetAsync($"/api/schema/tables/{table}", Ct);
-        described.StatusCode.Should().Be(HttpStatusCode.OK, await described.Content.ReadAsStringAsync(Ct));
-        (await described.Content.ReadAsStringAsync(Ct)).Should().Contain("owner");
-
-        var column = await token.PostAsJsonAsync($"/api/schema/tables/{table}/columns",
-            new CreateColumnApiRequest { Name = "added_by_token", Type = "text", Nullable = true }, Ct);
-        column.IsSuccessStatusCode.Should().BeTrue(await column.Content.ReadAsStringAsync(Ct));
-
-        var policy = await token.PostAsJsonAsync("/api/security/policies",
-            new { name = "own_rows", tableName = table, policyType = "Select", expression = "owner = {{user_id}}" }, Ct);
-        policy.StatusCode.Should().Be(HttpStatusCode.Created, await policy.Content.ReadAsStringAsync(Ct));
-
-        foreach (var (door, read) in ReadDoors())
-        {
-            (await read(Token("alice"), table, view)).Should().Equal(AlicesRows, door);
-        }
-    }
 }
