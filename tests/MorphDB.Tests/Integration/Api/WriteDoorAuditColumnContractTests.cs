@@ -102,6 +102,10 @@ public class WriteDoorAuditColumnContractTests
                 ],
             }, Ct)).EnsureSuccessStatusCode();
 
+            // A table with no policy is closed to a token; this one admits every row to anyone.
+            (await master.PostAsJsonAsync("/api/security/policies",
+                new { name = "open_to_tokens", tableName = table, policyType = "All", expression = "true" }, Ct)).EnsureSuccessStatusCode();
+
             var creator = Guid.NewGuid();
             var editor = Guid.NewGuid();
             await Ok(As(Token(creator)).PostAsJsonAsync($"/api/data/{table}", new { code = "k", label = "orig" }, Ct));
@@ -143,6 +147,10 @@ public class WriteDoorAuditColumnContractTests
                     new CreateColumnApiRequest { Name = "label", Type = "text", Nullable = false },
                 ],
             }, Ct)).EnsureSuccessStatusCode();
+
+            // A table with no policy is closed to a token; this one admits every row to anyone.
+            (await master.PostAsJsonAsync("/api/security/policies",
+                new { name = "open_to_tokens", tableName = table, policyType = "All", expression = "true" }, Ct)).EnsureSuccessStatusCode();
 
             var creator = Guid.NewGuid();
             var editor = Guid.NewGuid();
@@ -201,6 +209,10 @@ public class WriteDoorAuditColumnContractTests
                     new CreateColumnApiRequest { Name = "label", Type = "text", Nullable = false },
                 ],
             }, Ct)).EnsureSuccessStatusCode();
+
+            // A table with no policy is closed to a token; this one admits every row to anyone.
+            (await master.PostAsJsonAsync("/api/security/policies",
+                new { name = "open_to_tokens", tableName = table, policyType = "All", expression = "true" }, Ct)).EnsureSuccessStatusCode();
 
             await Ok(master.PostAsJsonAsync($"/api/data/{table}", new { code = "k", label = "orig" }, Ct));
             var id = (await ReadAsync(master, table)).Id;

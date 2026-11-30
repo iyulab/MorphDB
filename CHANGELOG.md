@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Breaking: a table with no row-level security policy is closed to a person's token.** Data that a token could read
+  stops being visible when this version starts. A request authenticated by a token (`Security__Tokens__Issuer`) read
+  every row of a table that had no policy, and could write any row. It now reads **no row** of such a table — an empty
+  list, a count of `0`, `404` for one record — through every door: `/api/data`, a query or aggregate, OData, GraphQL, the
+  MCP tools, a view over the table, a bulk export, a lookup or rollup that reads through it, and the realtime
+  `RecordCreated` and `RecordUpdated` notifications, which are no longer delivered to a subscriber that connected with
+  a token. Creating a row is refused
+  with `403` (`FORBIDDEN`, "Table '…' has no row-level security policy, and a table with none is closed to a caller
+  authenticated by a token"); changing or deleting one answers `404`, or zero rows affected. Reading a materialized view
+  that reads such a table is refused with `403`.
+
+  **What to do before upgrading:** for each table a token should read or write, declare a policy
+  (`POST /api/security/policies`). A table is closed only while it has no active policy at all; the first active policy,
+  of any type, opens it as far as that policy says, and a command no policy names stays unrestricted. For a table whose
+  rows belong to people, a `Select` policy such as `{"policyType": "Select", "expression": "owner_id = {{user_id}}"}`.
+  To keep one table exactly as it was — every row, to every valid token, for every command —
+  `{"name": "open_to_tokens", "tableName": "…", "policyType": "All", "expression": "true"}` — or, for a table a
+  materialized view reads, which cannot be given a `Select` or `All` policy, the same with `"policyType": "Insert"`,
+  which restricts nothing and lets tokens read the view again. Policies can be declared on
+  the version you run now, where they already hold. A table with at least one active policy is not affected at all;
+  deleting or deactivating a table's last active policy now closes it to tokens instead of opening it to them.
+
+  **Who is not affected:** a secret — the master secret, an issued secret, a secret confined to a project — a service
+  that enforces no secret, and an application that uses MorphDB in-process without a token read and write a table with
+  no policy as before. A token still lists and describes tables; what it may change is the next entry.
+
+  **When it takes effect:** a table created from this version on is closed from the moment it exists. A table created
+  earlier is closed when the service starts — start-up touches no row, and issues no statement on later starts.
+  PostgreSQL enforces it, through the role a statement runs as: a request authenticated by a token has its connection
+  switched to a role of its own, `morphdb_token`, which owns no table. Every table now has row-level security enabled,
+  where a table with no policy had it off; it is forced only on a table that has a policy. A table with none carries no
+  policy at all, so the token role finds no row in it, while its owner and the members of its owner — the roles a
+  secret's statements run as — read and write it as they did with row-level security off, from the same indexes and
+  with the same row estimates.
+
+- **Breaking, for the deployment: a second role to create, and data tables change owner.** The role MorphDB logs in as
+  must be a member of `morphdb_token` as it must of `morphdb_bypass`, and the service refuses to start otherwise
+  (`MISSING_TOKEN_ROLE`, naming the statements). **What to do before upgrading:** as a database administrator,
+  `CREATE ROLE morphdb_token NOLOGIN; GRANT morphdb_token TO <service role>;` — `scripts/init.sql` and
+  `scripts/migrate-to-service-role.sql` do it for a new database, and the role name can be changed with
+  `MorphDbNpgsqlOptions.RowLevelSecurityTokenRole`. At its first start this version hands every data table to
+  `morphdb_bypass` (the service role keeps every right over them as its member) and grants that role `CREATE` on the
+  schema they live in, which PostgreSQL requires of a table's owner. Stop every instance of an earlier version before
+  the first one of this version starts: an earlier instance that starts, or stores a policy, afterwards writes the
+  table's policies for the service role alone, and a token is then not held to them until this version starts again. Two consequences for a database reached directly:
+  a connection switched to `morphdb_bypass` can now alter or drop a data table, where it could only read and write
+  rows; and a role you granted access to MorphDB's tables yourself reads no row of a table with no policy until it is
+  made a member of `morphdb_bypass`. `pg_dump` as the service role works on a table with no policy and fails on a table
+  with one, as before.
+
 ## 0.39.0
 
 A security release. A person signed in with a token could rewrite or delete the row-level security policy that decides

@@ -387,6 +387,10 @@ public sealed class PostgresViewManager : IViewManager
         {
             await MaterializedViewPolicyGuard.EnsureReadsNoTableWithPolicyAsync(
                 connection, transaction: null, view.LogicalName, view.PhysicalName, "read", cancellationToken);
+
+            // Nor does the copy carry what closes a table with no policy to a token.
+            await MaterializedViewPolicyGuard.EnsureReadsNoTableClosedToCallerAsync(
+                connection, view.LogicalName, view.PhysicalName, _connections.TokenRole, cancellationToken);
         }
 
         // Execute data query

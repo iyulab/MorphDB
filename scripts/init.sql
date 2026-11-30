@@ -36,10 +36,18 @@ BEGIN
 
     -- The role a request that bypasses row-level security (the master secret) is switched to. It
     -- logs in to nothing and has no BYPASSRLS: policies restrict the service role, and none names
-    -- this one. The service grants it what it needs on the tables it creates; it may create nothing.
+    -- this one. The service hands it the data tables it creates, and grants it what else it needs.
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'morphdb_bypass') THEN
         CREATE ROLE morphdb_bypass NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
     END IF;
     GRANT morphdb_bypass TO morph;
+
+    -- The role a request authenticated by a token is switched to. It logs in to nothing and owns
+    -- nothing, so PostgreSQL holds it to row-level security on every table: it reads what a policy
+    -- admits, and no row of a table with no policy. The service grants it what it needs.
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'morphdb_token') THEN
+        CREATE ROLE morphdb_token NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+    END IF;
+    GRANT morphdb_token TO morph;
 END
 $$;

@@ -100,6 +100,31 @@ public sealed class DatabaseRoleGuardTests : IAsyncLifetime
         (await noSuchRole.Should().ThrowAsync<MissingBypassRoleException>()).Which.BypassRoleExists.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task A_login_role_that_cannot_switch_to_the_token_role_is_refused()
+    {
+        await ExecuteAsSuperuserAsync("CREATE ROLE halfway LOGIN PASSWORD 'halfway' NOSUPERUSER NOBYPASSRLS");
+        await ExecuteAsSuperuserAsync("GRANT morphdb_bypass TO halfway");
+        await ExecuteAsSuperuserAsync("CREATE DATABASE halfway_db OWNER halfway");
+        var connectionString = new NpgsqlConnectionStringBuilder(_container.GetConnectionString())
+        {
+            Database = "halfway_db",
+            Username = "halfway",
+            Password = "halfway"
+        }.ConnectionString;
+
+        var notAMember = () => BootstrapAsync(connectionString);
+        var refusal = await notAMember.Should().ThrowAsync<MissingTokenRoleException>();
+        refusal.Which.ErrorCode.Should().Be("MISSING_TOKEN_ROLE");
+        refusal.Which.LoginRole.Should().Be("halfway");
+        refusal.Which.TokenRoleExists.Should().BeTrue();
+        refusal.Which.Message.Should().Contain("GRANT morphdb_token TO halfway",
+            "the refusal has to say what to run");
+
+        var noSuchRole = () => BootstrapAsync(TestPostgres.ServiceConnectionString(_container), tokenRole: "no_such_role");
+        (await noSuchRole.Should().ThrowAsync<MissingTokenRoleException>()).Which.TokenRoleExists.Should().BeFalse();
+    }
+
     /// <summary>
     /// A database an earlier version wrote has data tables in <c>public</c>, made before the login
     /// role's default privileges existed. Start-up grants them to the bypass role too — or a request
@@ -128,6 +153,11 @@ public sealed class DatabaseRoleGuardTests : IAsyncLifetime
                AND has_table_privilege('morphdb_bypass', 'public.older_titles', 'SELECT')
                AND has_sequence_privilege('morphdb_bypass', 'public.older_data_id_seq', 'USAGE')
                AND NOT has_schema_privilege('morphdb_bypass', 'morphdb', 'CREATE')
+               AND has_schema_privilege('morphdb_bypass', 'public', 'CREATE')
+               AND has_table_privilege('morphdb_token', 'public.older_data', 'SELECT,INSERT,UPDATE,DELETE')
+               AND has_table_privilege('morphdb_token', 'public.older_titles', 'SELECT')
+               AND has_sequence_privilege('morphdb_token', 'public.older_data_id_seq', 'USAGE')
+               AND NOT has_schema_privilege('morphdb_token', 'public', 'CREATE')
             """, connection);
         ((bool)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!).Should().BeTrue();
     }
@@ -168,10 +198,13 @@ public sealed class DatabaseRoleGuardTests : IAsyncLifetime
             "a role problem is a configuration fault — waiting out the 60-second reachability window would only delay it");
     }
 
-    private static async Task BootstrapAsync(string connectionString, string bypassRole = MorphConnectionFactory.DefaultBypassRole)
+    private static async Task BootstrapAsync(
+        string connectionString,
+        string bypassRole = MorphConnectionFactory.DefaultBypassRole,
+        string tokenRole = MorphConnectionFactory.DefaultTokenRole)
     {
         await using var dataSource = NpgsqlDataSource.Create(connectionString);
-        var connections = new MorphConnectionFactory(dataSource, new SecurityContextAccessor(), bypassRole);
+        var connections = new MorphConnectionFactory(dataSource, new SecurityContextAccessor(), bypassRole, tokenRole);
         var resolver = new PostgresSchemaNameResolver();
         ISchemaLayerService schemaLayer = new PostgresSchemaLayerService(
             connections,

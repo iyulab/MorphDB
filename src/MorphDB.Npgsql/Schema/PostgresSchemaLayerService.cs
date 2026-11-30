@@ -54,6 +54,7 @@ public sealed partial class PostgresSchemaLayerService : ISchemaLayerService
         // in-process (embedded) caller meets the same refusal as the service.
         await EnsureRoleIsSubjectToRowLevelSecurityAsync(connection);
         await EnsureLoginRoleCanBypassAsync(connection, _connections.BypassRole);
+        await EnsureLoginRoleCanActAsTokenAsync(connection, _connections.TokenRole);
 
         // Repair first: the canonical DDL is IF NOT EXISTS throughout, so it can neither remove nor
         // reshape anything an older version left behind.
@@ -65,7 +66,7 @@ public sealed partial class PostgresSchemaLayerService : ISchemaLayerService
 
         LogGlobalSchemaEnsured(_logger);
 
-        await GrantToBypassRoleAsync(connection, _connections.BypassRole);
+        await GrantToCallerRolesAsync(connection, _connections.BypassRole, _connections.TokenRole);
         await MakeViewsReadAsTheirCallerAsync(connection);
 
         // Last, because it reads the tables just ensured: every stored security policy is projected
@@ -115,54 +116,90 @@ public sealed partial class PostgresSchemaLayerService : ISchemaLayerService
     }
 
     /// <summary>
-    /// Lets <paramref name="bypassRole"/> read and write what the login role owns: every schema, table,
+    /// Refuses a login role that is not a member of <paramref name="tokenRole"/>. A request
+    /// authenticated by a token switches its connection to that role; without the membership every
+    /// such request would fail on the switch.
+    /// </summary>
+    private static async Task EnsureLoginRoleCanActAsTokenAsync(NpgsqlConnection connection, string tokenRole)
+    {
+        var state = await connection.QuerySingleAsync<(string Login, bool Exists, bool Member)>(
+            """
+            SELECT session_user::text,
+                   EXISTS (SELECT 1 FROM pg_roles WHERE rolname = @Role),
+                   CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = @Role)
+                        THEN pg_has_role(session_user, @Role, 'MEMBER') ELSE false END
+            """,
+            new { Role = tokenRole });
+
+        if (!state.Member)
+        {
+            throw new MissingTokenRoleException(state.Login, tokenRole, state.Exists);
+        }
+    }
+
+    /// <summary>
+    /// Lets the roles a caller's connection is switched to — the one that bypasses row-level
+    /// security and the one a token acts as — read and write what MorphDB keeps: every schema, table,
     /// view and sequence that exists — wherever it lives, <c>public</c> included, where an earlier
     /// version created its data tables — and, through the login role's default privileges, every one
-    /// it creates later. The role passes row-level security because no policy names it; these grants
-    /// are what it needs to reach the tables at all. It is given no right to create anything, so a
-    /// connection switched to it cannot change the schema, and everything stays owned by the login
-    /// role. Run on every start; an object already granted is left alone.
+    /// it creates later. A grant is what lets a role reach a table at all; which rows it then finds
+    /// is row-level security's to say — every row for the bypass role, which no policy names, and for
+    /// the token role what a policy admits. Run on every start; an object already granted is left alone.
     /// </summary>
-    private static async Task GrantToBypassRoleAsync(NpgsqlConnection connection, string bypassRole)
+    /// <remarks>
+    /// What MorphDB keeps is what the login role owns and, since data tables are handed to the bypass
+    /// role (<see cref="NativePolicyProjector"/>), what that role owns.
+    /// </remarks>
+    private static async Task GrantToCallerRolesAsync(NpgsqlConnection connection, string bypassRole, string tokenRole)
     {
-        var role = DdlBuilder.QuoteIdentifier(bypassRole);
-        var missing = await connection.QueryAsync<(string Kind, string Name)>(
-            """
-            WITH me AS (SELECT oid FROM pg_roles WHERE rolname = session_user)
-            SELECT 'schema', quote_ident(n.nspname)
-            FROM pg_namespace n, me
-            WHERE n.nspowner = me.oid AND NOT has_schema_privilege(@Role, n.oid, 'USAGE')
-            UNION ALL
-            SELECT CASE c.relkind WHEN 'S' THEN 'sequence' WHEN 'm' THEN 'readonly' ELSE 'table' END,
-                   format('%I.%I', n.nspname, c.relname)
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace, me
-            WHERE c.relowner = me.oid
-              AND c.relkind IN ('r', 'p', 'v', 'f', 'm', 'S')
-              AND NOT CASE c.relkind
-                  WHEN 'S' THEN has_sequence_privilege(@Role, c.oid, 'USAGE')
-                  ELSE has_table_privilege(@Role, c.oid, 'SELECT') END
-            """,
-            new { Role = bypassRole });
+        var statements = new List<string>();
+        foreach (var grantee in new[] { bypassRole, tokenRole })
+        {
+            var role = DdlBuilder.QuoteIdentifier(grantee);
+            var missing = await connection.QueryAsync<(string Kind, string Name)>(
+                """
+                WITH ours AS (SELECT oid FROM pg_roles WHERE rolname IN (session_user, @Owner))
+                SELECT 'schema', quote_ident(n.nspname)
+                FROM pg_namespace n
+                WHERE n.nspowner IN (SELECT oid FROM ours) AND NOT has_schema_privilege(@Role, n.oid, 'USAGE')
+                UNION ALL
+                SELECT CASE c.relkind WHEN 'S' THEN 'sequence' WHEN 'm' THEN 'readonly' ELSE 'table' END,
+                       format('%I.%I', n.nspname, c.relname)
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relowner IN (SELECT oid FROM ours)
+                  AND c.relkind IN ('r', 'p', 'v', 'f', 'm', 'S')
+                  AND NOT CASE c.relkind
+                      WHEN 'S' THEN has_sequence_privilege(@Role, c.oid, 'USAGE')
+                      ELSE has_table_privilege(@Role, c.oid, 'SELECT') END
+                """,
+                new { Role = grantee, Owner = bypassRole });
 
-        var statements = new List<string>
-        {
-            $"ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO {role}",
-            $"ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {role}",
-            $"ALTER DEFAULT PRIVILEGES GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO {role}"
-        };
-        foreach (var (kind, name) in missing)
-        {
-            statements.Add(kind switch
+            statements.Add($"ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO {role}");
+            statements.Add($"ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {role}");
+            statements.Add($"ALTER DEFAULT PRIVILEGES GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO {role}");
+            foreach (var (kind, name) in missing)
             {
-                "schema" => $"GRANT USAGE ON SCHEMA {name} TO {role}",
-                "sequence" => $"GRANT USAGE, SELECT, UPDATE ON SEQUENCE {name} TO {role}",
-                "readonly" => $"GRANT SELECT ON TABLE {name} TO {role}",
-                _ => $"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {name} TO {role}",
-            });
+                statements.Add(kind switch
+                {
+                    "schema" => $"GRANT USAGE ON SCHEMA {name} TO {role}",
+                    "sequence" => $"GRANT USAGE, SELECT, UPDATE ON SEQUENCE {name} TO {role}",
+                    "readonly" => $"GRANT SELECT ON TABLE {name} TO {role}",
+                    _ => $"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {name} TO {role}",
+                });
+            }
         }
 
+        // A table belongs to the bypass role, and PostgreSQL lets a role own a table only in a schema
+        // it may create in. Granted here, before any request, for the schema new tables are created
+        // in: two requests that each create a table would otherwise grant it at the same moment.
+        statements.Add(
+            $"DO $$ BEGIN IF NOT has_schema_privilege({Literal(bypassRole)}, current_schema(), 'CREATE') THEN " +
+            $"EXECUTE format('GRANT CREATE ON SCHEMA %I TO %I', current_schema(), {Literal(bypassRole)}); END IF; END $$");
+
         await connection.ExecuteAsync(string.Join(";\n", statements));
+
+        static string Literal(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
     }
 
     /// <summary>

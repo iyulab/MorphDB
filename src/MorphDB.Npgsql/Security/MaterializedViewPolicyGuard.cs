@@ -23,6 +23,28 @@ internal static class MaterializedViewPolicyGuard
     /// <summary>The code every refusal here carries.</summary>
     internal const string ErrorCode = "INVALID_OPERATION";
 
+    // From each materialized view down: a relation's rewrite rule depends on every relation its
+    // query names, a plain view among them has a rule of its own, and so on to the tables. The
+    // rule also depends on the view it belongs to, which is not something the view reads.
+    private const string WhatEachMaterializedViewReads =
+        """
+        WITH RECURSIVE reads(materialized, relation) AS (
+            SELECT candidate.oid, candidate.oid
+            FROM pg_class candidate
+            WHERE candidate.relkind = 'm'
+              AND (@View::text IS NULL OR candidate.oid = to_regclass(@View))
+          UNION
+            SELECT reads.materialized, dependency.refobjid
+            FROM reads
+            INNER JOIN pg_rewrite rule ON rule.ev_class = reads.relation
+            INNER JOIN pg_depend dependency
+                ON dependency.classid = 'pg_rewrite'::regclass
+               AND dependency.objid = rule.oid
+               AND dependency.refclassid = 'pg_class'::regclass
+               AND dependency.refobjid <> reads.relation
+        )
+        """;
+
     /// <summary>
     /// Every materialized view that reads a table with an active stored policy that narrows reads,
     /// one row per view, table and policy — narrowed to one view (by physical name), to one table, or
@@ -42,26 +64,9 @@ internal static class MaterializedViewPolicyGuard
         Guid? tableId,
         CancellationToken cancellationToken)
     {
-        // From each materialized view down: a relation's rewrite rule depends on every relation its
-        // query names, a plain view among them has a rule of its own, and so on to the tables. The
-        // rule also depends on the view it belongs to, which is not something the view reads.
         var rows = await connection.QueryAsync<Conflict>(new CommandDefinition(
-            """
-            WITH RECURSIVE reads(materialized, relation) AS (
-                SELECT candidate.oid, candidate.oid
-                FROM pg_class candidate
-                WHERE candidate.relkind = 'm'
-                  AND (@View::text IS NULL OR candidate.oid = to_regclass(@View))
-              UNION
-                SELECT reads.materialized, dependency.refobjid
-                FROM reads
-                INNER JOIN pg_rewrite rule ON rule.ev_class = reads.relation
-                INNER JOIN pg_depend dependency
-                    ON dependency.classid = 'pg_rewrite'::regclass
-                   AND dependency.objid = rule.oid
-                   AND dependency.refclassid = 'pg_class'::regclass
-                   AND dependency.refobjid <> reads.relation
-            )
+            $"""
+            {WhatEachMaterializedViewReads}
             SELECT DISTINCT
                 COALESCE(declared.logical_name, materialized.relname::text) AS view_name,
                 source.logical_name AS table_name,
@@ -122,6 +127,53 @@ internal static class MaterializedViewPolicyGuard
             $"with a row-level security policy, and this one reads {string.Join(", ", tables)}. A materialized view is a " +
             "stored copy that every caller would read in full, whatever the policy says. Use a plain (non-materialized) " +
             "view instead; it shows each caller only the rows that caller may read.");
+    }
+
+    /// <summary>
+    /// Refuses a read of a materialized view by a caller authenticated by a token when the view
+    /// reads a table with no active policy. Such a table is closed to a token, and its copy is not a
+    /// way around that: PostgreSQL attaches no policy to a materialized view, so the copy is refused
+    /// whole. Does nothing for any other caller, or when every table the view reads has a policy.
+    /// </summary>
+    /// <remarks>
+    /// Who the caller is, is asked of the session <paramref name="connection"/> carries: the role
+    /// it acts as, which is what PostgreSQL closes the table itself by - so the two cannot disagree.
+    /// </remarks>
+    /// <exception cref="ForbiddenException">The view reads a table that is closed to the caller.</exception>
+    public static async Task EnsureReadsNoTableClosedToCallerAsync(
+        NpgsqlConnection connection,
+        string viewLogicalName,
+        string viewPhysicalName,
+        string tokenRole,
+        CancellationToken cancellationToken)
+    {
+        var closed = (await connection.QueryAsync<string>(new CommandDefinition(
+            $"""
+            {WhatEachMaterializedViewReads}
+            SELECT DISTINCT source.logical_name
+            FROM reads
+            INNER JOIN pg_class relation ON relation.oid = reads.relation
+            INNER JOIN morphdb._morph_tables source
+                ON source.physical_name = relation.relname AND source.is_active = true
+            WHERE current_user = @TokenRole
+              AND NOT EXISTS (
+                  SELECT 1 FROM morphdb._morph_security_policies policy
+                  WHERE policy.table_id = source.table_id AND policy.is_active = true)
+            ORDER BY 1
+            """,
+            new { View = DdlBuilder.QuoteIdentifier(viewPhysicalName), TokenRole = tokenRole },
+            cancellationToken: cancellationToken))).AsList();
+
+        if (closed.Count == 0)
+        {
+            return;
+        }
+
+        throw new ForbiddenException(
+            $"Materialized view '{viewLogicalName}' cannot be read with a token: it reads {Named("table", "tables", closed)}, " +
+            $"which {(closed.Count == 1 ? "has" : "have")} no row-level security policy, and a table with no policy is closed to a " +
+            "caller authenticated by a token. A materialized view is a stored copy that no policy filters, so it is refused " +
+            "whole. Read it with a secret, or use a plain (non-materialized) view over a table that has a policy.");
     }
 
     /// <summary>

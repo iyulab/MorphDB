@@ -530,6 +530,11 @@ public class McpDoorTests
             Columns = [new CreateColumnApiRequest { Name = "owner", Type = "text", Nullable = false }],
         }, ct)).EnsureSuccessStatusCode();
         (await master.PostAsJsonAsync($"/api/data/{copyTable}", new Dictionary<string, object?> { ["owner"] = "carol" }, ct)).EnsureSuccessStatusCode();
+
+        // A token reads a stored copy only of a table it could read, and a table with no policy is closed to
+        // it. A policy for inserts alone leaves reads open, and does not stand in the way of a stored copy.
+        (await master.PostAsJsonAsync("/api/security/policies",
+            new { name = "anyone_inserts", tableName = copyTable, policyType = "Insert", expression = "true" }, ct)).EnsureSuccessStatusCode();
         var stored = await ViewOverAsync(copyTable, materialized: true);
         (await master.PostAsync($"/api/views/{stored}/refresh", null, ct)).EnsureSuccessStatusCode();
         await using var client = await McpAs(Token("alice"));

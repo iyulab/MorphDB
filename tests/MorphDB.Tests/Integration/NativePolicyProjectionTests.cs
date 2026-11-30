@@ -47,10 +47,10 @@ public class NativePolicyProjectionTests
     // ---- a policy's life -----------------------------------------------------------------------
 
     [Fact]
-    public async Task Creating_a_policy_turns_row_security_on_and_adds_one_native_policy_for_it()
+    public async Task Creating_a_policy_puts_one_native_policy_for_it_in_place_of_the_tables_own()
     {
         var (table, a) = await CreateTwoOwnersAsync();
-        (await _rls.NativeStateAsync(table)).Should().BeEquivalentTo(new { Enabled = false, Forced = false });
+        (await _rls.NativeStateAsync(table)).ShouldBeAsATableWithNoPolicy();
 
         var policy = await _rls.CreatePolicyAsync(table, "owner = {{user_id}}");
 
@@ -64,7 +64,7 @@ public class NativePolicyProjectionTests
     }
 
     [Fact]
-    public async Task Deactivating_a_policy_makes_every_row_readable_again_and_leaves_nothing_behind()
+    public async Task Deactivating_a_policy_makes_every_row_readable_again_and_leaves_the_table_as_one_with_no_policy()
     {
         var (table, a) = await CreateTwoOwnersAsync();
         var policy = await _rls.CreatePolicyAsync(table, "owner = {{user_id}}");
@@ -75,8 +75,7 @@ public class NativePolicyProjectionTests
         (await CountAsync(table, a)).Should().Be(2);
         (await CountAsync(table, null)).Should().Be(2);
         var state = await _rls.NativeStateAsync(table);
-        state.ProjectedNames.Should().BeEmpty();
-        state.Should().BeEquivalentTo(new { Enabled = false, Forced = false });
+        state.ShouldBeAsATableWithNoPolicy();
 
         // And back.
         await _rls.Policies.UpdatePolicyAsync(table.ProjectId, policy.Id, new UpdatePolicyRequest { IsActive = true }, TestContext.Current.CancellationToken);
@@ -85,7 +84,7 @@ public class NativePolicyProjectionTests
     }
 
     [Fact]
-    public async Task Deleting_a_policy_makes_every_row_readable_again_and_leaves_nothing_behind()
+    public async Task Deleting_a_policy_makes_every_row_readable_again_and_leaves_the_table_as_one_with_no_policy()
     {
         var (table, a) = await CreateTwoOwnersAsync();
         var policy = await _rls.CreatePolicyAsync(table, "owner = {{user_id}}");
@@ -95,8 +94,7 @@ public class NativePolicyProjectionTests
         (await CountAsync(table, a)).Should().Be(2);
         (await CountAsync(table, null)).Should().Be(2);
         var state = await _rls.NativeStateAsync(table);
-        state.ProjectedNames.Should().BeEmpty();
-        state.Should().BeEquivalentTo(new { Enabled = false, Forced = false });
+        state.ShouldBeAsATableWithNoPolicy();
     }
 
     [Fact]
@@ -171,8 +169,7 @@ public class NativePolicyProjectionTests
         (await act.Should().ThrowAsync<SchemaException>(why)).Which.ErrorCode.Should().Be("INVALID_EXPRESSION");
         (await _rls.StoredPolicyCountAsync(table)).Should().Be(0);
         var state = await _rls.NativeStateAsync(table);
-        state.Names.Should().BeEmpty();
-        state.Enabled.Should().BeFalse();
+        state.ShouldBeAsATableWithNoPolicy();
         (await CountAsync(table, a)).Should().Be(2, "the table reads as it did");
     }
 
@@ -214,7 +211,7 @@ public class NativePolicyProjectionTests
         (await activate.Should().ThrowAsync<SchemaException>()).Which.ErrorCode.Should().Be("INVALID_EXPRESSION");
         (await _rls.Policies.GetPolicyAsync(table.ProjectId, policyId, TestContext.Current.CancellationToken))!
             .IsActive.Should().BeFalse();
-        (await _rls.NativeStateAsync(table)).Names.Should().BeEmpty();
+        (await _rls.NativeStateAsync(table)).ShouldBeAsATableWithNoPolicy();
         (await ExportableRowsAsync(table, a)).Should().Be(2);
     }
 
