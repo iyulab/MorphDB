@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.39.0
+
+A security release. A person signed in with a token could rewrite or delete the row-level security policy that decides
+which rows that person reads, and could drop the table: the routes that change structure answered a token as they
+answer a secret. They now answer a token `403`. Breaking for an application that changed tables, views or policies
+with a person's token — see the entry under Changed. Nothing changes for a caller that uses a secret.
 
 ### Changed
 

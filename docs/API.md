@@ -2,9 +2,9 @@
 
 > **This document describes `main`, which is ahead of what you can run.** Anything here the
 > published image does not serve yet carries a **Since x.y.z** marker naming the release that will
-> bring it. Everything else is in the published version, **0.38.0** — the one the README pins.
+> bring it. Everything else is in the published version, **0.39.0** — the one the README pins.
 > To read the reference for a release rather than for `main`, open this file at its tag:
-> `docs/API.md` at `v0.38.0`.
+> `docs/API.md` at `v0.39.0`.
 >
 > The marker is one-directional by nature: it can say that a documented behaviour is unreleased,
 > and no check can find a behaviour someone forgot to mark. What is held is that a marker names a
@@ -1604,11 +1604,11 @@ audience.
   person's token can name any project. Only a secret issued with a `projectId` is held to that project.
 - **A token authenticates a person, not a project.** Row-level security is the only thing that narrows what a token
   reads, so a table with no policy shows every row to every valid token, in every project it names.
-- **A token changes rows, not the structure they live in.** *Since 0.39.0* every route that creates, changes or deletes
+- **A token changes rows, not the structure they live in.** Every route that creates, changes or deletes
   a table, column, index, relation, view or policy — and the refresh of a materialized view — answers a token with
   `403 FORBIDDEN`; send it with a secret. A token still reads all of them (the table list, a table's description, its
-  policies, the views). 0.38.0 answers a token on these routes as it answers a secret, so a person can rewrite the
-  policy that decides what that person reads.
+  policies, the views). A release before 0.39.0 answers a token on these routes as it answers a secret, so a person can
+  rewrite the policy that decides what that person reads — upgrade.
 - **Client addresses come from the TCP peer, unless you name your proxies.** `X-Forwarded-For` and `X-Forwarded-Proto`
   are ignored until `TrustedProxies__KnownProxies__<n>` (addresses) or `TrustedProxies__KnownNetworks__<n>` (CIDR ranges)
   lists the reverse proxy in front of the service; an empty list trusts nobody, not even loopback. Rate limiting counts a
@@ -1989,7 +1989,7 @@ both.
 | 404 | `JOB_NOT_FOUND` | The bulk job does not exist, or is not this caller's: a job of another project or another caller is answered the same way |
 | 404 | `AUDIT_LOG_NOT_FOUND` | The audit log entry does not exist |
 | 401 | `UNAUTHENTICATED` | Authentication is enforced and the request presented no valid secret — send `Authorization: Bearer <secret>`. Only answered when a master secret is injected; see [Connection secrets](#connection-secrets) |
-| 403 | `FORBIDDEN` | The secret is recognized but may not do this — it is confined to another project, or the route requires the master secret. A token on a route that changes structure (*Since 0.39.0*). Also a write a row-level security policy refuses: a policy of the table does not admit the row the write would create or leave |
+| 403 | `FORBIDDEN` | The secret is recognized but may not do this — it is confined to another project, or the route requires the master secret. A token on a route that changes structure. Also a write a row-level security policy refuses: a policy of the table does not admit the row the write would create or leave |
 | 404 | `NOT_FOUND` | Another addressable resource (entity set, policy…) does not exist |
 | 409 | `ROW_REFERENCED` | Deleting a row (by id, by filter, through OData or GraphQL) that rows of another table still reference through an enforcing relation — delete or re-point those rows first, or declare the relation with `onDelete` `cascade` or `set-null`. A bulk delete is one statement, so nothing it selected is deleted |
 | 409 | `DUPLICATE_NAME` | Creating or renaming a table, column, index or view under a name that is taken — also when the request that took it is still in flight. A table declared with one column name twice, in any case (`qty` and `QTY`), is answered the same way |
