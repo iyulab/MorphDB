@@ -1792,7 +1792,7 @@ function that does not exist, or a comparison PostgreSQL cannot type is refused 
 keeps reading as it did. The stored policy and PostgreSQL's are written together: there is no
 moment at which one exists without the other.
 Deactivating a policy or deleting it removes it from PostgreSQL too — and when it was the table's last active
-policy, the table is [one with no policy](#a-table-with-no-policy) again.
+policy, the table is [one with no policy](#a-table-with-no-policy) again, which *Since 0.40.0* closes it to a token.
 
 **What a policy costs a read.** PostgreSQL evaluates a policy before any condition of the request that could reveal a
 row the policy hides, so on a table with a policy it answers a filter from an index only when the comparison is one it
