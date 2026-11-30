@@ -194,6 +194,31 @@ public class TokenChangesNoStructureContractTests
     }
 
     [Fact]
+    public async Task A_token_cannot_open_a_table_with_no_policy_for_itself()
+    {
+        var master = As(MasterSecret);
+        var table = $"tok_closed_{Guid.NewGuid():N}"[..28];
+        (await master.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = table,
+            Columns = [new CreateColumnApiRequest { Name = "owner", Type = "text", Nullable = false }],
+        }, Ct)).EnsureSuccessStatusCode();
+        (await master.PostAsJsonAsync($"/api/data/{table}", new Dictionary<string, object?> { ["owner"] = "bob" }, Ct)).EnsureSuccessStatusCode();
+        var alice = As(Token("alice"));
+
+        var opened = await alice.PostAsJsonAsync("/api/security/policies", new CreateSecurityPolicyRequest
+        {
+            Name = "open_to_tokens",
+            TableName = table,
+            PolicyType = PolicyType.All,
+            Expression = "true",
+        }, Ct);
+
+        opened.StatusCode.Should().Be(HttpStatusCode.Forbidden, await opened.Content.ReadAsStringAsync(Ct));
+        (await RowsAsync(alice, table)).Should().Be(0);
+    }
+
+    [Fact]
     public async Task A_token_still_reads_the_structure()
     {
         var structure = await StructureAsync(As(MasterSecret));

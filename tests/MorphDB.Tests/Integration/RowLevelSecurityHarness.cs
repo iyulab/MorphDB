@@ -262,15 +262,16 @@ internal sealed class RowLevelSecurityHarness
             "SELECT polname::text, xmin::text FROM pg_policy WHERE polrelid = to_regclass(@Relation) ORDER BY polname",
             new { Relation = relation })).ToList();
 
-        var flags = await connection.QuerySingleAsync<(bool Enabled, bool Forced)>(
-            "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = to_regclass(@Relation)",
+        var flags = await connection.QuerySingleAsync<(bool Enabled, bool Forced, string Owner)>(
+            "SELECT relrowsecurity, relforcerowsecurity, pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = to_regclass(@Relation)",
             new { Relation = relation });
 
         return new NativeState(
             policies.Select(p => p.Name).ToList(),
             policies.Select(p => p.Version).ToList(),
             flags.Enabled,
-            flags.Forced);
+            flags.Forced,
+            flags.Owner);
     }
 
     /// <summary>
@@ -425,9 +426,24 @@ internal sealed class RowLevelSecurityHarness
     /// The <c>xmin</c> of each policy's catalog row, in the same order. It changes when the row is
     /// written, so equal versions before and after mean PostgreSQL was asked to change nothing.
     /// </param>
+    /// <param name="Owner">The role the table belongs to.</param>
     internal sealed record NativeState(
-        IReadOnlyList<string> Names, IReadOnlyList<string> Versions, bool Enabled, bool Forced)
+        IReadOnlyList<string> Names, IReadOnlyList<string> Versions, bool Enabled, bool Forced, string Owner)
     {
         public IEnumerable<string> ProjectedNames => Names.Where(n => n.StartsWith("morphdb_", StringComparison.Ordinal));
+
+        /// <summary>
+        /// The table is as one with no active stored policy is: owned by the bypass role, row
+        /// security on and not forced, and no policy of MorphDB's on it — so its owner and the login
+        /// role, a member of the owner, read it as if row security were off, and the token role,
+        /// which no policy admits, reads nothing.
+        /// </summary>
+        public void ShouldBeAsATableWithNoPolicy()
+        {
+            Owner.Should().Be(MorphConnectionFactory.DefaultBypassRole);
+            Enabled.Should().BeTrue();
+            Forced.Should().BeFalse();
+            ProjectedNames.Should().BeEmpty();
+        }
     }
 }

@@ -21,15 +21,25 @@ namespace MorphDB.Npgsql.Security;
 /// truth; the native policies are derived from them and can always be rebuilt.
 /// </summary>
 /// <remarks>
-/// <para>A table with at least one active policy gets row-level security enabled and forced (the
-/// service role owns its tables, and an owner is exempt unless forced), one permissive policy that
-/// admits everything, and one restrictive policy per stored policy. Stored policies therefore
-/// combine with <c>AND</c>, as they always have.</para>
-/// <para>The restrictive policies are for the role MorphDB logs in as, and only for it. A caller
-/// that bypasses row-level security reaches the table as <see cref="MorphConnectionFactory.BypassRole"/>,
-/// which no restrictive policy names and the permissive one admits — so the expression itself carries
-/// no bypass branch, and PostgreSQL can answer it from an index. A connection that never went through
-/// the factory is the login role with no context, and sees nothing a policy guards.</para>
+/// <para>Every table has row-level security enabled, and belongs to the role a caller that bypasses
+/// row-level security acts as (<see cref="MorphConnectionFactory.BypassRole"/>), which the login role
+/// is a member of. What else a table carries depends on whether a stored policy of it is active.</para>
+/// <para>A table with no active policy carries nothing else: row-level security is not forced, and
+/// there is no policy at all. PostgreSQL does not apply row-level security to a table's owner, nor
+/// to a member of the owning role, so a secret - the login role, or the bypass role - reads and
+/// writes such a table exactly as it would with row-level security off, indexes and statistics
+/// included. A caller authenticated by a token acts as <see cref="MorphConnectionFactory.TokenRole"/>,
+/// which owns nothing: with no policy to admit it, PostgreSQL shows it no row and takes none from it.
+/// What a token may read or write is what a policy says, and where no policy says anything a token
+/// gets nothing.</para>
+/// <para>A table with at least one active policy has row-level security forced, so that its owner
+/// is held to it too, one permissive policy that admits everything, and one restrictive policy per
+/// stored policy beside it, so stored policies combine with <c>AND</c>, as they always have. The
+/// restrictive policies are for the login role and the token role, and only for them. A caller that
+/// bypasses row-level security reaches the table as the bypass role, which no restrictive policy
+/// names and the permissive one admits - so the expression itself carries no bypass branch, and
+/// PostgreSQL can answer it from an index. A connection that never went through the factory is the
+/// login role with no context, and sees nothing a policy guards.</para>
 /// <para>A stored policy's type is the command its native policy is for, and decides which rows its
 /// expression is asked about: the rows a statement finds (<c>USING</c> — a row that fails is not
 /// there for the statement), the rows it would leave (<c>WITH CHECK</c> — a row that fails refuses
@@ -41,7 +51,7 @@ namespace MorphDB.Npgsql.Security;
 /// </remarks>
 internal sealed partial class NativePolicyProjector
 {
-    /// <summary>The permissive policy every restricted table carries; the restrictive ones narrow it.</summary>
+    /// <summary>The permissive policy every table carries; the restrictive ones narrow it.</summary>
     internal const string AllowPolicyName = "morphdb_allow";
 
     /// <summary>What the name of every native policy projected from a stored one starts with.</summary>
@@ -71,16 +81,25 @@ internal sealed partial class NativePolicyProjector
     internal sealed record StoredPolicy(Guid Id, string Name, PolicyType PolicyType, string Expression, bool IsActive);
 
     /// <summary>
-    /// A native policy a table is expected to carry: the command it is for, and the clauses
-    /// PostgreSQL accepts for that command — <c>null</c> for one it does not take.
+    /// A native policy a table is expected to carry: the command it is for, the roles it restricts -
+    /// as the list a <c>TO</c> clause takes - and the clauses PostgreSQL accepts for that command,
+    /// <c>null</c> for one it does not take.
     /// </summary>
-    internal sealed record NativePolicy(string Name, string Command, string Role, string? Using, string? Check);
+    internal sealed record NativePolicy(string Name, string Command, string Roles, string? Using, string? Check);
 
     /// <summary>
-    /// Brings the native policies of every table that has a stored policy row in line with those
-    /// rows. Run at start-up, so a database whose policies were stored by a version that did not
-    /// project them is enforced by PostgreSQL from the first request.
+    /// Brings the native policies of every table in line with its stored policy rows. Run at
+    /// start-up, so a database whose policies were stored by a version that did not project them is
+    /// enforced by PostgreSQL from the first request, and a table created by a version that left a
+    /// table with no policy open to a token is closed to one.
     /// </summary>
+    /// <remarks>
+    /// A table with a stored policy row is always visited: whether its native policies still say
+    /// what the rows say takes translating them. A table with none is in step when it is as a table
+    /// with no policy is left - owned by the bypass role, row-level security enabled and not forced,
+    /// no policy of MorphDB's on it - and is then passed over, so a start with nothing to change
+    /// costs one statement for all of them.
+    /// </remarks>
     public async Task ReconcileAllAsync(CancellationToken cancellationToken = default)
     {
         IReadOnlyList<Guid> tableIds;
@@ -90,10 +109,26 @@ internal sealed partial class NativePolicyProjector
             // it, went with the DROP.
             tableIds = (await connection.QueryAsync<Guid>(new CommandDefinition(
                 """
-                SELECT DISTINCT p.table_id
-                FROM morphdb._morph_security_policies p
-                INNER JOIN morphdb._morph_tables t ON t.table_id = p.table_id AND t.is_active = true
+                SELECT t.table_id
+                FROM morphdb._morph_tables t
+                LEFT JOIN pg_class c ON c.oid = to_regclass(quote_ident(t.physical_name))
+                WHERE t.is_active = true
+                  AND (EXISTS (SELECT 1 FROM morphdb._morph_security_policies p WHERE p.table_id = t.table_id)
+                       OR (c.oid IS NOT NULL
+                           AND NOT (c.relrowsecurity
+                                    AND NOT c.relforcerowsecurity
+                                    AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = @Owner)
+                                    AND NOT EXISTS (
+                                        SELECT 1 FROM pg_policy
+                                        WHERE polrelid = c.oid
+                                          AND (polname::text = @Allow OR starts_with(polname::text, @Stored))))))
                 """,
+                new
+                {
+                    Owner = _connections.BypassRole,
+                    Allow = AllowPolicyName,
+                    Stored = PolicyNamePrefix,
+                },
                 cancellationToken: cancellationToken))).AsList();
         }
 
@@ -289,7 +324,9 @@ internal sealed partial class NativePolicyProjector
 
     /// <summary>
     /// Works out the native policies <paramref name="policies"/> call for: every active policy is
-    /// projected, whatever its type.
+    /// projected, whatever its type - and when none is active, none: a table with no policy carries
+    /// no native policy, which is what closes it to a token. Any active policy opens it, whatever
+    /// command it is for: the table is closed to a token while it has no policy, not command by command.
     /// </summary>
     /// <remarks>
     /// <para><paramref name="strictPolicyId"/> is the policy a caller is writing right now. Its
@@ -306,7 +343,7 @@ internal sealed partial class NativePolicyProjector
         CancellationToken cancellationToken)
     {
         var plan = new List<NativePolicy>();
-        string? loginRole = null;
+        string? roles = null;
 
         foreach (var policy in policies)
         {
@@ -330,10 +367,8 @@ internal sealed partial class NativePolicyProjector
 
             if (projected)
             {
-                loginRole ??= await connection.ExecuteScalarAsync<string>(new CommandDefinition(
-                    "SELECT session_user::text", cancellationToken: cancellationToken))
-                    ?? throw new InvalidOperationException("The connection reports no session user.");
-                plan.AddRange(NativeFor(table, policy, expression, loginRole));
+                roles ??= await RestrictedRolesAsync(connection, cancellationToken);
+                plan.AddRange(NativeFor(table, policy, expression, roles));
             }
         }
 
@@ -341,8 +376,35 @@ internal sealed partial class NativePolicyProjector
     }
 
     /// <summary>
+    /// The roles a restrictive policy is for, as a <c>TO</c> clause takes them: the role this
+    /// connection logged in as, and the role a token acts as. Never the bypass role.
+    /// </summary>
+    private async Task<string> RestrictedRolesAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        var loginRole = await connection.ExecuteScalarAsync<string>(new CommandDefinition(
+            "SELECT session_user::text", cancellationToken: cancellationToken))
+            ?? throw new InvalidOperationException("The connection reports no session user.");
+        return $"{DdlBuilder.QuoteIdentifier(loginRole)}, {DdlBuilder.QuoteIdentifier(_connections.TokenRole)}";
+    }
+
+    /// <summary>
+    /// Leaves a table that was created in <paramref name="transaction"/> as a table with no policy
+    /// is left - owned by <paramref name="owner"/>, the bypass role, with row-level security enabled -
+    /// so the table is never there open to a token.
+    /// </summary>
+    public static async Task ProtectNewTableAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string physicalName,
+        string owner,
+        CancellationToken cancellationToken)
+    {
+        await ApplyToAsync(connection, transaction, physicalName, [], owner, cancellationToken);
+    }
+
+    /// <summary>
     /// The native policies one stored policy stands for. <paramref name="expression"/> is its
-    /// translated predicate; <paramref name="role"/> is the login role they restrict.
+    /// translated predicate; <paramref name="roles"/> are the roles they restrict.
     /// </summary>
     /// <remarks>
     /// <para>PostgreSQL takes <c>USING</c> for the rows a command finds and <c>WITH CHECK</c> for
@@ -357,29 +419,29 @@ internal sealed partial class NativePolicyProjector
     /// and as it is after in one expression, so this is a check on the row the update leaves — the
     /// statement is refused, where a <c>DELETE</c> would have found no row.</para>
     /// </remarks>
-    private static IEnumerable<NativePolicy> NativeFor(TableMetadata table, StoredPolicy policy, string expression, string role)
+    private static IEnumerable<NativePolicy> NativeFor(TableMetadata table, StoredPolicy policy, string expression, string roles)
     {
         yield return policy.PolicyType switch
         {
-            PolicyType.Select => Native(policy.Id, "SELECT", role, expression, check: null),
-            PolicyType.Insert => Native(policy.Id, "INSERT", role, usingExpression: null, expression),
-            PolicyType.Update => Native(policy.Id, "UPDATE", role, expression, expression),
-            PolicyType.Delete => Native(policy.Id, "DELETE", role, expression, check: null),
+            PolicyType.Select => Native(policy.Id, "SELECT", roles, expression, check: null),
+            PolicyType.Insert => Native(policy.Id, "INSERT", roles, usingExpression: null, expression),
+            PolicyType.Update => Native(policy.Id, "UPDATE", roles, expression, expression),
+            PolicyType.Delete => Native(policy.Id, "DELETE", roles, expression, check: null),
 
             // All — and a type this version does not know, which restricts every command rather
             // than none.
-            _ => Native(policy.Id, "ALL", role, expression, expression),
+            _ => Native(policy.Id, "ALL", roles, expression, expression),
         };
 
         if (policy.PolicyType == PolicyType.Delete && table.SoftDeleteEnabled)
         {
             var deletedAt = DdlBuilder.QuoteIdentifier(SystemColumns.DeletedAt);
-            yield return Native(policy.Id, "UPDATE", role, "true", $"{deletedAt} IS NULL OR ({expression})");
+            yield return Native(policy.Id, "UPDATE", roles, "true", $"{deletedAt} IS NULL OR ({expression})");
         }
     }
 
-    private static NativePolicy Native(Guid policyId, string command, string role, string? usingExpression, string? check) =>
-        new(NameFor(policyId, command, role, usingExpression, check), command, role, usingExpression, check);
+    private static NativePolicy Native(Guid policyId, string command, string roles, string? usingExpression, string? check) =>
+        new(NameFor(policyId, command, roles, usingExpression, check), command, roles, usingExpression, check);
 
     /// <summary>
     /// Issues the DDL that takes the table from the native policies it has to the ones in
@@ -393,22 +455,59 @@ internal sealed partial class NativePolicyProjector
         IReadOnlyList<NativePolicy> plan,
         CancellationToken cancellationToken)
     {
-        var tableName = DdlBuilder.QuoteIdentifier(table.PhysicalName);
+        var statements = await ApplyToAsync(
+            connection, transaction, table.PhysicalName, plan, _connections.BypassRole, cancellationToken);
+        if (statements is null)
+        {
+            LogMissingPhysicalTable(_logger, table.LogicalName);
+        }
+
+        return statements ?? 0;
+    }
+
+    /// <summary>
+    /// <see cref="ApplyAsync"/> for a table known by its physical name; <c>null</c> when PostgreSQL
+    /// has no such table.
+    /// </summary>
+    /// <remarks>
+    /// <para>Row-level security is switched on, and never off: with no policy on the table that is
+    /// what shows a token no row, so there is no state of a table that calls for it to be off - and
+    /// none in which a policy someone else attached to the table would be switched off with
+    /// MorphDB's own. It is forced exactly while the table has a policy to hold its owner to.</para>
+    /// <para>The table is handed to <paramref name="owner"/> first. A role can only be given a table
+    /// in a schema it may create in, so it is granted that on the table's schema; the login role
+    /// keeps every right over the table as a member of the role that owns it.</para>
+    /// <para>All of it is one transaction - the caller's - so no statement finds the table between
+    /// two states: forced with nothing to admit a row, or with its policies gone and still open.</para>
+    /// </remarks>
+    private static async Task<int?> ApplyToAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string physicalName,
+        IReadOnlyList<NativePolicy> plan,
+        string owner,
+        CancellationToken cancellationToken)
+    {
+        var tableName = DdlBuilder.QuoteIdentifier(physicalName);
 
         var state = await connection.QuerySingleOrDefaultAsync<TableSecurityRow>(new CommandDefinition(
             """
-            SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced
-            FROM pg_class
-            WHERE oid = to_regclass(@Table)
+            SELECT c.relrowsecurity AS enabled,
+                   c.relforcerowsecurity AS forced,
+                   pg_get_userbyid(c.relowner)::text = @Owner AS owned,
+                   quote_ident(n.nspname) AS schema,
+                   has_schema_privilege(@Owner, n.oid, 'CREATE') AS "OwnerMayCreate"
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.oid = to_regclass(@Table)
             """,
-            new { Table = tableName },
+            new { Table = tableName, Owner = owner },
             transaction,
             cancellationToken: cancellationToken));
 
         if (state is null)
         {
-            LogMissingPhysicalTable(_logger, table.LogicalName);
-            return 0;
+            return null;
         }
 
         var existing = (await connection.QueryAsync<string>(new CommandDefinition(
@@ -419,13 +518,23 @@ internal sealed partial class NativePolicyProjector
 
         var statements = new List<string>();
 
-        if (plan.Count > 0)
+        if (!state.Owned)
         {
-            if (!state.Enabled)
+            if (!state.OwnerMayCreate)
             {
-                statements.Add($"ALTER TABLE {tableName} ENABLE ROW LEVEL SECURITY");
+                await LetOwnerCreateInAsync(connection, transaction, state.Schema, owner, cancellationToken);
             }
 
+            statements.Add($"ALTER TABLE {tableName} OWNER TO {DdlBuilder.QuoteIdentifier(owner)}");
+        }
+
+        if (!state.Enabled)
+        {
+            statements.Add($"ALTER TABLE {tableName} ENABLE ROW LEVEL SECURITY");
+        }
+
+        if (plan.Count > 0)
+        {
             if (!state.Forced)
             {
                 statements.Add($"ALTER TABLE {tableName} FORCE ROW LEVEL SECURITY");
@@ -436,43 +545,38 @@ internal sealed partial class NativePolicyProjector
                 statements.Add(
                     $"CREATE POLICY {AllowPolicyName} ON {tableName} AS PERMISSIVE FOR ALL USING (true) WITH CHECK (true)");
             }
-
-            foreach (var policy in plan.Where(p => !existing.Contains(p.Name)).DistinctBy(p => p.Name))
-            {
-                var clauses =
-                    (policy.Using is null ? "" : $" USING ({policy.Using})") +
-                    (policy.Check is null ? "" : $" WITH CHECK ({policy.Check})");
-                statements.Add(
-                    $"CREATE POLICY {DdlBuilder.QuoteIdentifier(policy.Name)} ON {tableName} " +
-                    $"AS RESTRICTIVE FOR {policy.Command} TO {DdlBuilder.QuoteIdentifier(policy.Role)}{clauses}");
-            }
-
-            var expected = plan.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-            foreach (var stale in existing.Where(n => n.StartsWith(PolicyNamePrefix, StringComparison.Ordinal) && !expected.Contains(n)))
-            {
-                statements.Add($"DROP POLICY {DdlBuilder.QuoteIdentifier(stale)} ON {tableName}");
-            }
         }
-        else
+
+        // Created before the stale ones are dropped, inside one transaction: no statement ever finds
+        // the table with only the permissive policy on it.
+        foreach (var policy in plan.Where(p => !existing.Contains(p.Name)).DistinctBy(p => p.Name))
         {
-            foreach (var managed in existing.Where(IsManaged))
+            var clauses =
+                (policy.Using is null ? "" : $" USING ({policy.Using})") +
+                (policy.Check is null ? "" : $" WITH CHECK ({policy.Check})");
+            statements.Add(
+                $"CREATE POLICY {DdlBuilder.QuoteIdentifier(policy.Name)} ON {tableName} " +
+                $"AS RESTRICTIVE FOR {policy.Command} TO {policy.Roles}{clauses}");
+        }
+
+        var expected = plan.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var stale in existing.Where(n => IsRestriction(n) && !expected.Contains(n)))
+        {
+            statements.Add($"DROP POLICY {DdlBuilder.QuoteIdentifier(stale)} ON {tableName}");
+        }
+
+        if (plan.Count == 0)
+        {
+            // The last policy is gone: the permissive one goes with it, or it would admit a token to
+            // every row, and the owner is let off again.
+            if (existing.Contains(AllowPolicyName))
             {
-                statements.Add($"DROP POLICY {DdlBuilder.QuoteIdentifier(managed)} ON {tableName}");
+                statements.Add($"DROP POLICY {AllowPolicyName} ON {tableName}");
             }
 
-            // A policy someone else attached to the table is theirs, and switching row-level
-            // security off would switch it off with ours.
-            if (existing.All(IsManaged))
+            if (state.Forced)
             {
-                if (state.Forced)
-                {
-                    statements.Add($"ALTER TABLE {tableName} NO FORCE ROW LEVEL SECURITY");
-                }
-
-                if (state.Enabled)
-                {
-                    statements.Add($"ALTER TABLE {tableName} DISABLE ROW LEVEL SECURITY");
-                }
+                statements.Add($"ALTER TABLE {tableName} NO FORCE ROW LEVEL SECURITY");
             }
         }
 
@@ -482,6 +586,40 @@ internal sealed partial class NativePolicyProjector
         }
 
         return statements.Count;
+    }
+
+    /// <summary>
+    /// Grants <paramref name="owner"/> the right to create in <paramref name="schema"/>, once: two
+    /// transactions that grant on one schema at the same moment fail each other in PostgreSQL
+    /// ("tuple concurrently updated"), so the grant is taken in turn and asked for again by whoever
+    /// waited. Start-up grants it on the schema new tables are created in, so this is reached only
+    /// for a table that lives somewhere else.
+    /// </summary>
+    private static async Task LetOwnerCreateInAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string schema,
+        string owner,
+        CancellationToken cancellationToken)
+    {
+        await connection.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@Key, 0))",
+            new { Key = "morphdb.schema-owner:" + schema },
+            transaction,
+            cancellationToken: cancellationToken));
+
+        var granted = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT has_schema_privilege(@Owner, @Schema::regnamespace, 'CREATE')",
+            new { Owner = owner, Schema = schema },
+            transaction,
+            cancellationToken: cancellationToken));
+        if (!granted)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                $"GRANT CREATE ON SCHEMA {schema} TO {DdlBuilder.QuoteIdentifier(owner)}",
+                transaction: transaction,
+                cancellationToken: cancellationToken));
+        }
     }
 
     /// <summary>
@@ -718,19 +856,22 @@ internal sealed partial class NativePolicyProjector
 
     /// <summary>
     /// Deterministic, and different whenever what PostgreSQL is asked to enforce differs — the
-    /// command, the role it restricts, either clause, or which clauses there are — so a changed
+    /// command, the roles it restricts, either clause, or which clauses there are — so a changed
     /// policy is a policy to create and a policy to drop, and an unchanged one is neither. A
     /// deployment that moves to another login role has every policy rebuilt for it at start-up.
     /// </summary>
-    private static string NameFor(Guid policyId, string command, string role, string? usingExpression, string? check)
+    private static string NameFor(Guid policyId, string command, string roles, string? usingExpression, string? check)
     {
-        var enforced = command + "\nTO " + role + "\nUSING " + usingExpression + "\nWITH CHECK " + check;
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(enforced));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(EnforcedText(command, roles, usingExpression, check)));
         return $"{PolicyNamePrefix}{policyId:N}_{Convert.ToHexStringLower(hash, 0, 4)}";
     }
 
-    private static bool IsManaged(string policyName) =>
-        policyName == AllowPolicyName || policyName.StartsWith(PolicyNamePrefix, StringComparison.Ordinal);
+    private static string EnforcedText(string command, string roles, string? usingExpression, string? check) =>
+        command + "\nTO " + roles + "\nUSING " + usingExpression + "\nWITH CHECK " + check;
+
+    /// <summary>A restrictive policy MorphDB put on a table: one projected from a stored policy.</summary>
+    private static bool IsRestriction(string policyName) =>
+        policyName.StartsWith(PolicyNamePrefix, StringComparison.Ordinal);
 
     private static SchemaException NotAPredicate(string expression, TableMetadata table, string reason) =>
         new(
@@ -800,6 +941,9 @@ internal sealed partial class NativePolicyProjector
     {
         public bool Enabled { get; set; }
         public bool Forced { get; set; }
+        public bool Owned { get; set; }
+        public string Schema { get; set; } = "";
+        public bool OwnerMayCreate { get; set; }
     }
 
     [GeneratedRegex(@"\{\{(\w+(?:\.\w+)?)\}\}")]
@@ -830,6 +974,6 @@ internal sealed partial class NativePolicyProjector
 
     [LoggerMessage(
         LogLevel.Warning,
-        "Table '{Table}' has stored row-level security policies but no physical table; nothing was projected.")]
+        "Table '{Table}' has no physical table; no row-level security policy was projected for it.")]
     private static partial void LogMissingPhysicalTable(ILogger logger, string table);
 }

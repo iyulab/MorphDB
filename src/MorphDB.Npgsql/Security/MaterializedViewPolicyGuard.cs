@@ -130,6 +130,53 @@ internal static class MaterializedViewPolicyGuard
     }
 
     /// <summary>
+    /// Refuses a read of a materialized view by a caller authenticated by a token when the view
+    /// reads a table with no active policy. Such a table is closed to a token, and its copy is not a
+    /// way around that: PostgreSQL attaches no policy to a materialized view, so the copy is refused
+    /// whole. Does nothing for any other caller, or when every table the view reads has a policy.
+    /// </summary>
+    /// <remarks>
+    /// Who the caller is, is asked of the session <paramref name="connection"/> carries: the role
+    /// it acts as, which is what PostgreSQL closes the table itself by - so the two cannot disagree.
+    /// </remarks>
+    /// <exception cref="ForbiddenException">The view reads a table that is closed to the caller.</exception>
+    public static async Task EnsureReadsNoTableClosedToCallerAsync(
+        NpgsqlConnection connection,
+        string viewLogicalName,
+        string viewPhysicalName,
+        string tokenRole,
+        CancellationToken cancellationToken)
+    {
+        var closed = (await connection.QueryAsync<string>(new CommandDefinition(
+            $"""
+            {WhatEachMaterializedViewReads}
+            SELECT DISTINCT source.logical_name
+            FROM reads
+            INNER JOIN pg_class relation ON relation.oid = reads.relation
+            INNER JOIN morphdb._morph_tables source
+                ON source.physical_name = relation.relname AND source.is_active = true
+            WHERE current_user = @TokenRole
+              AND NOT EXISTS (
+                  SELECT 1 FROM morphdb._morph_security_policies policy
+                  WHERE policy.table_id = source.table_id AND policy.is_active = true)
+            ORDER BY 1
+            """,
+            new { View = DdlBuilder.QuoteIdentifier(viewPhysicalName), TokenRole = tokenRole },
+            cancellationToken: cancellationToken))).AsList();
+
+        if (closed.Count == 0)
+        {
+            return;
+        }
+
+        throw new ForbiddenException(
+            $"Materialized view '{viewLogicalName}' cannot be read with a token: it reads {Named("table", "tables", closed)}, " +
+            $"which {(closed.Count == 1 ? "has" : "have")} no row-level security policy, and a table with no policy is closed to a " +
+            "caller authenticated by a token. A materialized view is a stored copy that no policy filters, so it is refused " +
+            "whole. Read it with a secret, or use a plain (non-materialized) view over a table that has a policy.");
+    }
+
+    /// <summary>
     /// Refuses to give <paramref name="table"/> a policy — to have one <paramref name="action"/> —
     /// while a materialized view reads the table. Asked inside the transaction that has already
     /// written the policy, so the policy itself is among what the catalog query finds.

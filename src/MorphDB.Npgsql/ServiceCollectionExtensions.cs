@@ -67,7 +67,8 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton(sp => new MorphConnectionFactory(
             sp.GetRequiredService<NpgsqlDataSource>(),
             sp.GetRequiredService<ISecurityContextAccessor>(),
-            options.RowLevelSecurityBypassRole));
+            options.RowLevelSecurityBypassRole,
+            options.RowLevelSecurityTokenRole));
 
         // Register core infrastructure
         services.AddSingleton<INameHasher, Sha256NameHasher>();
@@ -342,6 +343,14 @@ public sealed class MorphDbNpgsqlOptions
     /// <c>scripts/migrate-to-service-role.sql</c> create.
     /// </summary>
     public string RowLevelSecurityBypassRole { get; set; } = MorphConnectionFactory.DefaultBypassRole;
+
+    /// <summary>
+    /// The role a connection switches to when its caller was authenticated by a token. It owns no
+    /// table, so a table with no row-level security policy shows it no row. The login role must be a
+    /// member of it, or MorphDB refuses to start. Default: <c>morphdb_token</c>, the role
+    /// <c>scripts/init.sql</c> and <c>scripts/migrate-to-service-role.sql</c> create.
+    /// </summary>
+    public string RowLevelSecurityTokenRole { get; set; } = MorphConnectionFactory.DefaultTokenRole;
 }
 
 /// <summary>

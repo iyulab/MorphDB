@@ -48,7 +48,7 @@ internal static class PostgresWriteRefusal
     {
         if (pg.SqlState == PostgresErrorCodes.InsufficientPrivilege)
         {
-            return RowLevelSecurityRefusal.ForWrite(table);
+            return RowLevelSecurityRefusal.ForWrite(table, pg);
         }
 
         if (pg.SqlState == PostgresErrorCodes.NotNullViolation)

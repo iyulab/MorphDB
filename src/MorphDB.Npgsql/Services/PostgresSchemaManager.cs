@@ -329,6 +329,11 @@ public sealed class PostgresSchemaManager : ISchemaManager
         // Create physical table
         await ExecuteDdlAsync(connection, transaction, DdlBuilder.BuildCreateTable(physicalTableName, columnDefinitions), cancellationToken);
 
+        // In the transaction that creates the table: a table with no row-level security policy is
+        // closed to a caller authenticated by a token, and is never there without what closes it.
+        await NativePolicyProjector.ProtectNewTableAsync(
+            connection, transaction, physicalTableName, _connections.BypassRole, cancellationToken);
+
         // Create project_id index for RLS performance
         await ExecuteDdlAsync(connection, transaction, DdlBuilder.BuildCreateIndex(new IndexDefinition
         {

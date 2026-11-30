@@ -421,8 +421,7 @@ public class NativeRowLevelSecurityTests
         refusal.ErrorCode.Should().Be("INVALID_OPERATION");
         refusal.Message.Should().Contain($"'{viewName}'").And.Contain($"'{table.LogicalName}'").And.Contain("plain");
         (await _rls.StoredPolicyCountAsync(table)).Should().Be(0);
-        (await _rls.NativeStateAsync(table)).Should().BeEquivalentTo(new { Enabled = false, Forced = false });
-        (await _rls.NativeStateAsync(table)).Names.Should().BeEmpty();
+        (await _rls.NativeStateAsync(table)).ShouldBeAsATableWithNoPolicy();
 
         // Nor by switching on a policy that is stored but inactive.
         var policyId = await _rls.StoreUnprojectedPolicyAsync(table, "owner = {{user_id}}");
@@ -433,7 +432,7 @@ public class NativeRowLevelSecurityTests
         (await activate.Should().ThrowAsync<SchemaException>()).Which.ErrorCode.Should().Be("INVALID_OPERATION");
         (await _rls.Policies.GetPolicyAsync(table.ProjectId, policyId, TestContext.Current.CancellationToken))!
             .IsActive.Should().BeFalse();
-        (await _rls.NativeStateAsync(table)).Names.Should().BeEmpty();
+        (await _rls.NativeStateAsync(table)).ShouldBeAsATableWithNoPolicy();
         (await ReadViewAsync()).Data.Should().HaveCount(2, "the view is as it was");
 
         // Once the view is deleted the table can have its policy.
@@ -474,7 +473,7 @@ public class NativeRowLevelSecurityTests
         }
 
         (await _rls.StoredPolicyCountAsync(table)).Should().Be(0);
-        (await _rls.NativeStateAsync(table)).Should().BeEquivalentTo(new { Enabled = false, Forced = false });
+        (await _rls.NativeStateAsync(table)).ShouldBeAsATableWithNoPolicy();
         await _rls.ExecuteAsSystemAsync($"""DROP MATERIALIZED VIEW "{unfinishedView}" """);
 
         // The other way round: the policy is still being written when the view is created.

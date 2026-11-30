@@ -13,8 +13,9 @@
 -- keeps its name and stays a superuser (PostgreSQL does not let it be demoted); it simply stops
 -- being the service's login. If the role already exists it is reused, provided it is neither a
 -- superuser nor BYPASSRLS; the password is then left as it is. It also creates the role a request
--- that bypasses row-level security is switched to (morphdb_bypass, NOLOGIN) and grants it to the
--- service role -- MorphDB refuses to start without that membership.
+-- that bypasses row-level security is switched to (morphdb_bypass, NOLOGIN) and the role a request
+-- authenticated by a token is switched to (morphdb_token, NOLOGIN), and grants both to the service
+-- role -- MorphDB refuses to start without those memberships.
 --
 -- What moves is everything the old login owns where MorphDB keeps things: the database itself, the
 -- global morphdb schema, every project schema recorded in morphdb._morph_projects, and every table,
@@ -55,6 +56,13 @@ BEGIN
         CREATE ROLE morphdb_bypass NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
     END IF;
     EXECUTE format('GRANT morphdb_bypass TO %I', target);
+
+    -- The role a request authenticated by a token is switched to. It owns nothing, so PostgreSQL
+    -- holds it to row-level security on every table. NOLOGIN, no BYPASSRLS.
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'morphdb_token') THEN
+        CREATE ROLE morphdb_token NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+    END IF;
+    EXECUTE format('GRANT morphdb_token TO %I', target);
 
     -- Read the schema list up front: a loop driven by a query on morphdb._morph_projects would keep
     -- that table open, and its owner cannot change while it is.

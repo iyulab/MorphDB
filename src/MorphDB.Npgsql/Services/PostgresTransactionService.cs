@@ -581,7 +581,7 @@ public sealed class PostgresTransactionService : ITransactionService
         catch (PostgresException pg) when (pg.SqlState == PostgresErrorCodes.InsufficientPrivilege)
         {
             // A policy that reads the row's state does not admit the row in its new one.
-            throw RowLevelSecurityRefusal.ForWrite(table);
+            throw RowLevelSecurityRefusal.ForWrite(table, pg);
         }
     }
 

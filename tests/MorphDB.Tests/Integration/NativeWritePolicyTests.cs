@@ -459,7 +459,7 @@ public class NativeWritePolicyTests
         var projector = new NativePolicyProjector(_fixture.Connections, _rls.Metadata, NullLogger.Instance);
         (await projector.ReconcileAsync(table, TestContext.Current.CancellationToken)).Should().Be(0);
         await _rls.Policies.DeletePolicyAsync(table.ProjectId, policy.Id, TestContext.Current.CancellationToken);
-        (await _rls.NativeStateAsync(table)).Names.Should().BeEmpty();
+        (await _rls.NativeStateAsync(table)).ShouldBeAsATableWithNoPolicy();
         (await As(a, () => _rls.Data.DeleteAsync(table.ProjectId, table.LogicalName, rowB))).Should().BeTrue();
     }
 
@@ -498,8 +498,7 @@ public class NativeWritePolicyTests
         // Deactivated: nothing of it is left, and nothing is restricted.
         await _rls.Policies.UpdatePolicyAsync(scene.ProjectId, policy.Id, new UpdatePolicyRequest { IsActive = false }, ct);
         var deactivated = await _rls.NativeStateAsync(scene.Table);
-        deactivated.Names.Should().BeEmpty();
-        deactivated.Should().BeEquivalentTo(new { Enabled = false, Forced = false });
+        deactivated.ShouldBeAsATableWithNoPolicy();
         await As(scene.A, () => _rls.Data.InsertAsync(scene.ProjectId, scene.Name, Row("theirs", UserB)));
         await ResetAsync(scene);
 
@@ -509,8 +508,7 @@ public class NativeWritePolicyTests
 
         await _rls.Policies.DeletePolicyAsync(scene.ProjectId, policy.Id, ct);
         var deleted = await _rls.NativeStateAsync(scene.Table);
-        deleted.Names.Should().BeEmpty();
-        deleted.Should().BeEquivalentTo(new { Enabled = false, Forced = false });
+        deleted.ShouldBeAsATableWithNoPolicy();
     }
 
     /// <summary>

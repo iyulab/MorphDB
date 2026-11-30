@@ -1589,7 +1589,8 @@ the configuration. It then runs as the person it names:
 
 A token that fails any check is answered `401 UNAUTHENTICATED` — it is never read as anonymous. A
 token whose role claim is `master` or `service` is answered `403 FORBIDDEN`: **a token never bypasses
-row-level security**, so a table a token reads should carry a policy. Starting the service with
+row-level security**, and a table a token reads has to carry a policy — *Since 0.40.0* a table with none is
+[closed to a token](#a-table-with-no-policy). Starting the service with
 `Security__Tokens__Issuer` but no master secret fails at start-up, as does an issuer without an
 audience.
 
@@ -1602,8 +1603,11 @@ audience.
   open them on a service that enforces a secret; fetch the document with a client that sends the header.
 - **`X-Project-Id` chooses a project; it does not grant access to it.** The master secret, an unconfined secret and every
   person's token can name any project. Only a secret issued with a `projectId` is held to that project.
-- **A token authenticates a person, not a project.** Row-level security is the only thing that narrows what a token
-  reads, so a table with no policy shows every row to every valid token, in every project it names.
+- **A token authenticates a person, not a project.** Row-level security is the only thing that decides what a token
+  reads and writes, in every project it names. *Since 0.40.0* a table with no policy is
+  [closed to a token](#a-table-with-no-policy): it reads no row of the table and writes none, until a policy says which
+  rows it may. 0.39.0 shows every row of such a table to every valid token. A secret reads and writes a table with no
+  policy as before.
 - **A token changes rows, not the structure they live in.** Every route that creates, changes or deletes
   a table, column, index, relation, view or policy — and the refresh of a materialized view — answers a token with
   `403 FORBIDDEN`; send it with a secret. A token still reads all of them (the table list, a table's description, its
@@ -1723,6 +1727,55 @@ be read, changed and deleted. Give a table one policy per command it should rest
 once. (The numbers `0`–`4` are still read for the five names, in that order; responses carry the
 name. Anything else is refused with `400 VALIDATION_ERROR`.)
 
+### A table with no policy
+
+*Since 0.40.0* a table with no active policy is **closed to a person's token**. 0.39.0 shows every row of such a
+table to every valid token and lets it write any row.
+
+| A request with a token, on a table with no active policy | Answer |
+|---|---|
+| Reading — a list, a query, an aggregate, OData, GraphQL, an MCP tool, a view over the table, a bulk export, the rows a lookup or rollup on another table reads through | no rows: an empty list, a count of `0`, `404` for one record (`null` in GraphQL) |
+| Creating a row — also as the insert half of an upsert, a row of a batch, a transaction or a bulk import | `403 FORBIDDEN`, saying the table has no policy |
+| Changing or deleting a row | the row is not there: `404`, or zero rows affected |
+| Reading a materialized view that reads the table | `403 FORBIDDEN` — the view is a stored copy no policy filters, so it is refused whole |
+| A [change notification](#websocket-real-time) for a row created or changed in the table | not delivered to a subscriber that connected with a token — it cannot read the row. A `RecordDeleted` carries the id alone and goes to every subscriber, as before |
+
+PostgreSQL enforces this as it enforces a policy, so it holds for every statement that touches the table: a token's
+statements run as a database role of their own (`morphdb_token`) that owns no table, every table has row-level security
+on, and a table with no policy has nothing that admits that role. A secret's statements run as the table's owner or a
+member of it, which PostgreSQL holds to row-level security only on a table that has a policy — so on a table with none
+a secret reads exactly as before, from the same indexes. It
+is about rows only: a token still lists and describes the table. It cannot give the table a policy itself — policies,
+like the rest of the structure, are [changed with a secret](#what-the-service-trusts).
+
+Nothing changes for a **secret** — the master secret, an issued secret, a secret confined to a project — nor for a
+request to a service that enforces no secret, nor for a caller that uses MorphDB in-process without a token: each reads
+and writes a table with no policy as before.
+
+To let tokens into a table, give it a policy. The table is closed only while it has **no active policy at all**: the
+first active policy, of any `policyType`, takes the place of the closure, and from then on the table's policies alone
+decide — a command no policy names is unrestricted, as described above. So a `Select` policy is the one to start with
+when the table's rows belong to people; with an `Insert` policy alone, every token reads every row. Deleting or
+deactivating a table's last active policy closes it to tokens again.
+
+```json
+{ "name": "owner_reads_only", "tableName": "orders", "policyType": "Select", "expression": "owner_id = {{user_id}}" }
+```
+
+The policy that restores what 0.39.0 did for one table — every row, to every valid token, for every command — is
+
+```json
+{ "name": "open_to_tokens", "tableName": "orders", "policyType": "All", "expression": "true" }
+```
+
+A table a [materialized view](#row-level-security-policies) reads cannot be given a `Select` or `All` policy — see
+below. For such a table a policy for writes alone, `"policyType": "Insert", "expression": "true"`, does the same: it
+is a policy, so the table is no longer closed, and it restricts nothing.
+
+A table created by an earlier version is closed when the service next starts; no row is touched.
+
+### Writing a policy
+
 The expression is a SQL predicate over the table's own columns, written in the names the table was
 declared with (`status`, or `"status"`), with the placeholders `{{user_id}}`, `{{email}}`,
 `{{role}}`, `{{project_id}}`, `{{is_authenticated}}` and `{{claims.<name>}}` standing for the
@@ -1738,7 +1791,16 @@ function that does not exist, or a comparison PostgreSQL cannot type is refused 
 `400 INVALID_EXPRESSION` and the database's reason — nothing is stored or changed, and the table
 keeps reading as it did. The stored policy and PostgreSQL's are written together: there is no
 moment at which one exists without the other.
-Deactivating a policy or deleting it removes it from PostgreSQL too.
+Deactivating a policy or deleting it removes it from PostgreSQL too — and when it was the table's last active
+policy, the table is [one with no policy](#a-table-with-no-policy) again.
+
+**What a policy costs a read.** PostgreSQL evaluates a policy before any condition of the request that could reveal a
+row the policy hides, so on a table with a policy it answers a filter from an index only when the comparison is one it
+marks leak-proof. Equality and range conditions on `text`, `integer`, `biginteger`, `boolean`, `date`, `datetime` and
+`uuid` columns are; the comparisons of a `decimal` column are not, nor is a pattern match or a JSON containment test.
+Such a condition is applied to each row the policy admits instead — on a large table, a filter by an indexed `decimal`
+column reads every row, and for the master secret too a range over one is planned without the column's statistics. A
+table with no policy is not affected: a secret reads it as if it had no row-level security at all.
 
 **What a `Select` policy binds.** Every read of the table: listing and querying, aggregating, a
 single record (`404`, or `null` in GraphQL, for a hidden row — as for a row that does not exist),
@@ -1775,7 +1837,8 @@ narrow what a caller reads, so it does not stand in the way of a materialized vi
 (non-materialized) view, which shows each caller only the rows that caller may read. A database
 that already holds such a pair keeps both, but reading the view is answered with the same `400`
 until the view is deleted or the policy is deleted or deactivated; the service log names each pair
-at every start.
+at every start. A materialized view over a table with no policy is built and refreshed as before, and read by
+every caller but a token ([above](#a-table-with-no-policy)).
 
 **Work done in the background.** A bulk import or export job runs as the caller that requested it:
 that caller is stored with the job, and the job reads the table or writes each row as that caller,

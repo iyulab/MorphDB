@@ -83,6 +83,10 @@ public class AuditColumnsTakeAnySubjectTests
                 new CreateColumnApiRequest { Name = "label", Type = "text", Nullable = false },
             ],
         }, Ct)).EnsureSuccessStatusCode();
+
+        // A table with no policy is closed to a token; this one admits every row to anyone.
+        (await master.PostAsJsonAsync("/api/security/policies",
+            new { name = "open_to_tokens", tableName = table, policyType = "All", expression = "true" }, Ct)).EnsureSuccessStatusCode();
         return table;
     }
 

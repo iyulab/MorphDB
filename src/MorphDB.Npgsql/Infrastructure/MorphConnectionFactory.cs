@@ -19,11 +19,15 @@ namespace MorphDB.Npgsql.Infrastructure;
 /// nobody, and nobody is not allowed through. <see cref="OpenSystemAsync"/> is for MorphDB's own
 /// bookkeeping — metadata, schema changes, jobs, audit — which is not done on anyone's behalf and
 /// must not be filtered by whoever happened to trigger it.</para>
-/// <para>Row-level security policies restrict the role MorphDB logs in as, and nothing in them says
-/// who may pass: a caller that bypasses row-level security has its connection switch to the
-/// <see cref="BypassRole"/>, which no policy names. The switch is part of the same statement that
-/// writes the context, and the pool's reset on return switches back. A system connection keeps the
-/// login role — it creates and alters tables, which must stay owned by that role — and reads no
+/// <para>Who a statement runs as is one of three roles, and PostgreSQL does the rest. Row-level
+/// security policies restrict the role MorphDB logs in as and the <see cref="TokenRole"/>, and nothing
+/// in them says who may pass: a caller that bypasses row-level security has its connection switch to the
+/// <see cref="BypassRole"/>, which no policy names. A caller authenticated by a token has its
+/// connection switch to the <see cref="TokenRole"/>. Data tables are owned by the bypass role, and the
+/// login role is a member of it: on a table with no policy, where row-level security is enabled and
+/// not forced, both read as the owner does — every row, with every index — and the token role, which
+/// owns nothing, reads none. The switch is part of the same statement that writes the context, and the
+/// pool's reset on return switches back. A system connection keeps the login role and reads no
 /// caller's rows, so the policies it is subject to find nothing to filter.</para>
 /// <para>The context is written per open rather than once per physical connection because a pooled
 /// connection serves a different caller each time it is handed out. Npgsql resets session state when
@@ -69,6 +73,14 @@ public sealed class MorphConnectionFactory
     /// </summary>
     public const string DefaultBypassRole = "morphdb_bypass";
 
+    /// <summary>
+    /// The role a connection switches to when its caller was authenticated by a token, unless the
+    /// host names another. It logs in to nothing, owns nothing and has no attribute: PostgreSQL holds
+    /// it to row-level security on every table, so it reads what a policy admits and, where there is
+    /// no policy, nothing. The login role must be a member of it.
+    /// </summary>
+    public const string DefaultTokenRole = "morphdb_token";
+
     private const string WriteContextSql =
         $"SELECT set_config('{ProjectIdSetting}', $1, false), set_config('{UserIdSetting}', $2, false), " +
         $"set_config('{RoleSetting}', $3, false), set_config('{EmailSetting}', $4, false), " +
@@ -89,11 +101,18 @@ public sealed class MorphConnectionFactory
     public MorphConnectionFactory(
         NpgsqlDataSource dataSource,
         ISecurityContextAccessor securityContext,
-        string bypassRole = DefaultBypassRole)
+        string bypassRole = DefaultBypassRole,
+        string tokenRole = DefaultTokenRole)
     {
         ArgumentNullException.ThrowIfNull(dataSource);
         ArgumentNullException.ThrowIfNull(securityContext);
         ArgumentException.ThrowIfNullOrWhiteSpace(bypassRole);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tokenRole);
+        if (string.Equals(bypassRole, tokenRole, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "The role a token is switched to cannot be the role that bypasses row-level security.", nameof(tokenRole));
+        }
 
         var settings = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString);
         // Npgsql 11 removed multiplexing and rejects the keyword outright, so a data source can no longer
@@ -109,13 +128,20 @@ public sealed class MorphConnectionFactory
         _dataSource = dataSource;
         _securityContext = securityContext;
         BypassRole = bypassRole;
+        TokenRole = tokenRole;
     }
 
     /// <summary>
-    /// The role a connection switches to for a caller that bypasses row-level security. Policies
-    /// name the login role, never this one.
+    /// The role a connection switches to for a caller that bypasses row-level security, and the
+    /// owner of every data table. No policy names it.
     /// </summary>
     public string BypassRole { get; }
+
+    /// <summary>
+    /// The role a connection switches to for a caller authenticated by a token. It owns no table,
+    /// and every policy that restricts the login role restricts it too.
+    /// </summary>
+    public string TokenRole { get; }
 
     /// <summary>
     /// Opens a connection for a statement run on a caller's behalf, with the ambient security context
@@ -142,7 +168,7 @@ public sealed class MorphConnectionFactory
 
     /// <summary>
     /// Opens a connection for MorphDB's own bookkeeping: no caller, as the login role — the role that
-    /// owns what it creates. Not for reading or writing a caller's rows: a policy on a table sees
+    /// creates and alters everything. Not for reading or writing a caller's rows: a policy on a table sees
     /// nobody here.
     /// </summary>
     public Task<NpgsqlConnection> OpenSystemAsync(CancellationToken cancellationToken = default)
@@ -160,7 +186,7 @@ public sealed class MorphConnectionFactory
             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = context?.Email ?? string.Empty });
             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = context?.IsAuthenticated == true ? "true" : "false" });
             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = ClaimsOf(context) });
-            command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = context?.BypassRls == true ? BypassRole : LoginRole });
+            command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = RoleOf(context) });
             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = CredentialOf(context) });
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return connection;
@@ -171,6 +197,14 @@ public sealed class MorphConnectionFactory
             throw;
         }
     }
+
+    // Bypass first: a caller that bypasses row-level security does so whatever it came in with.
+    private string RoleOf(SecurityContext? context) => context switch
+    {
+        { BypassRls: true } => BypassRole,
+        { Credential: CallerCredential.Token } => TokenRole,
+        _ => LoginRole,
+    };
 
     private static string CredentialOf(SecurityContext? context) => context?.Credential switch
     {

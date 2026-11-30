@@ -359,3 +359,35 @@ public class MissingBypassRoleException : MorphDbException
         BypassRoleExists = bypassRoleExists;
     }
 }
+
+/// <summary>
+/// Thrown at start-up when the role MorphDB logs in as is not a member of the role a caller
+/// authenticated by a token is switched to. That role owns no table, so PostgreSQL holds it to
+/// row-level security on every table, with or without a policy; it is what closes a table with no
+/// policy to a token. Without the membership every such request would fail on the switch, so the
+/// service refuses to start instead of failing those requests one by one.
+/// </summary>
+public class MissingTokenRoleException : MorphDbException
+{
+    public string LoginRole { get; }
+
+    public string TokenRole { get; }
+
+    public bool TokenRoleExists { get; }
+
+    public MissingTokenRoleException(string loginRole, string tokenRole, bool tokenRoleExists)
+        : base(
+            "MISSING_TOKEN_ROLE",
+            (tokenRoleExists
+                ? $"MorphDB logs in as role '{loginRole}', which is not a member of role '{tokenRole}'. "
+                : $"Role '{tokenRole}' does not exist. ")
+            + $"A request authenticated by a token switches its connection to '{tokenRole}', a role that owns no table and "
+            + "so reads a table only as far as a row-level security policy admits it. Create it and grant it to the login "
+            + $"role as a database administrator: CREATE ROLE {tokenRole} NOLOGIN; GRANT {tokenRole} TO {loginRole}; "
+            + "(scripts/init.sql and scripts/migrate-to-service-role.sql do both).")
+    {
+        LoginRole = loginRole;
+        TokenRole = tokenRole;
+        TokenRoleExists = tokenRoleExists;
+    }
+}

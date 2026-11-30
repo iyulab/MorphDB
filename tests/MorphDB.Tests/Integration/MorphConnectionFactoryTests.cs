@@ -122,6 +122,25 @@ public class MorphConnectionFactoryTests
     }
 
     [Fact]
+    public async Task A_caller_authenticated_by_a_token_acts_as_the_token_role_until_the_connection_is_returned()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var token = new SecurityContext { ProjectId = Guid.NewGuid(), UserId = "user-42", IsAuthenticated = true, Credential = CallerCredential.Token };
+
+        var asToken = await UnderAsync(token, () => ReadSessionAsync(_fixture.Connections.OpenAsync(ct), ct));
+        asToken.ActingRole.Should().Be(MorphConnectionFactory.DefaultTokenRole,
+            "the token role owns no table, so PostgreSQL shows it only what a policy admits");
+
+        var system = await UnderAsync(token, () => ReadSessionAsync(_fixture.Connections.OpenSystemAsync(ct), ct));
+        system.ActingRole.Should().Be(TestPostgres.ServiceRole, "bookkeeping is nobody's request, whoever triggered it");
+
+        var secret = new SecurityContext { ProjectId = Guid.NewGuid(), UserId = "key-1", IsAuthenticated = true, Credential = CallerCredential.Secret };
+        var next = await UnderAsync(secret, () => ReadSessionAsync(_fixture.Connections.OpenAsync(ct), ct));
+        next.ActingRole.Should().Be(TestPostgres.ServiceRole,
+            "the next open writes its own role, whichever physical connection it gets");
+    }
+
+    [Fact]
     public async Task A_caller_that_bypasses_row_level_security_acts_as_the_bypass_role_until_the_connection_is_returned()
     {
         var ct = TestContext.Current.CancellationToken;

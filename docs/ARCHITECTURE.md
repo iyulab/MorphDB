@@ -196,9 +196,13 @@ never a credential.** Credentials are separate and opt-in:
   keys, issuer, audience, lifetime — and the request runs as the person it names: `sub` → `{{user_id}}`,
   the role claim (`Security__Tokens__RoleClaim`, default `role`) → `{{role}}`, every top-level claim →
   `{{claims.x}}`. A token never bypasses row-level security: one claiming `master` or `service` is
-  refused, and one that fails a check is refused rather than read as anonymous. A token changes rows only: the
-  routes that change tables, views or policies refuse it, so a person cannot rewrite the policy that person is
-  held to. Tokens require the master
+  refused, and one that fails a check is refused rather than read as anonymous. The context also records
+  that the caller came in with a token, and such a caller's statements run as a database role of their own
+  that owns no table. Every table has row-level security on, so PostgreSQL shows that role only what a policy
+  admits — and no row of a table with no policy — while a secret reads such a table as its owner does, with
+  row-level security forced only where there is a policy to hold the owner to. A token changes
+  rows only: the routes that change tables, views or policies refuse it, so a person cannot rewrite the policy
+  that person is held to. Tokens require the master
   secret — start-up refuses an issuer without one, since a token means nothing while an anonymous request
   may do anything.
 

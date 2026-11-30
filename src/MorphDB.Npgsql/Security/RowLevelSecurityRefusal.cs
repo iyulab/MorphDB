@@ -20,9 +20,22 @@ internal static class RowLevelSecurityRefusal
     /// write hands back the row it wrote, and a row the caller could not read back is refused rather
     /// than written and then hidden from the statement that wrote it.
     /// </summary>
-    public static ForbiddenException ForWrite(TableMetadata table) =>
-        new($"Row-level security on table '{table.LogicalName}' refuses this write: " +
-            "a policy of the table does not allow the caller to create the row, or to leave it as this write would.");
+    /// <remarks>
+    /// PostgreSQL names the restrictive policy that refused, and every restrictive policy on a
+    /// table is one projected from a stored policy. When row-level security refuses and names none,
+    /// no policy refused anything: the table has none, and the caller came in with a token - the
+    /// only caller a table with no policy takes no row from. The refusal is told from a plain lack
+    /// of privilege by PostgreSQL's wording; a server that words it in another language gets the
+    /// general message.
+    /// </remarks>
+    public static ForbiddenException ForWrite(TableMetadata table, PostgresException refusal) =>
+        refusal.MessageText.Contains("row-level security", StringComparison.Ordinal)
+        && !refusal.MessageText.Contains(NativePolicyProjector.PolicyNamePrefix, StringComparison.Ordinal)
+            ? new($"Table '{table.LogicalName}' has no row-level security policy, and a table with none is closed to a " +
+                  "caller authenticated by a token: it reads no row of the table and writes none. Declare a policy on the " +
+                  "table that admits the rows this caller may write.")
+            : new($"Row-level security on table '{table.LogicalName}' refuses this write: " +
+                  "a policy of the table does not allow the caller to create the row, or to leave it as this write would.");
 
     /// <summary>
     /// The refusal for a column that could not be <paramref name="change"/> because a native policy
