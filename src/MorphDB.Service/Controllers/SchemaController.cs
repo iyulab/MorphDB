@@ -36,6 +36,7 @@ internal static partial class SchemaControllerLogs
 [RejectUnknownInput]
 [Route("api/schema")]
 [Produces("application/json")]
+[ManagedBySecret("The schema is changed with a secret: a token reads it, and reads and writes the rows a policy admits.")]
 [RequireProject]
 public sealed class SchemaController : ControllerBase
 {

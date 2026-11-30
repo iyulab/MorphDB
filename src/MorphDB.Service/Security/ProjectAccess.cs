@@ -50,6 +50,19 @@ public sealed class ProjectAccess
         }
     }
 
+    /// <summary>Refuses a caller that was authenticated by a token, saying why.</summary>
+    /// <remarks>
+    /// A token is only ever accepted while secrets are enforced, so there is nothing to ask of the
+    /// options here: a service that authenticates nothing has no caller of this kind.
+    /// </remarks>
+    public void RequireSecret(string refusal)
+    {
+        if (_securityContext.ContextOrNull?.Credential == CallerCredential.Token)
+        {
+            throw new ForbiddenException(refusal);
+        }
+    }
+
     /// <summary>Refuses a confined secret addressing a project other than its own.</summary>
     public void RequireAccessTo(Guid projectId)
     {

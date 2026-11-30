@@ -29,6 +29,7 @@ internal static partial class ViewControllerLogs
 [ApiController]
 [Route("api/views")]
 [Produces("application/json")]
+[ManagedBySecret("Views are changed and refreshed with a secret: a token reads them.")]
 [RequireProject]
 [RejectUnknownInput]
 public sealed class ViewController : ControllerBase

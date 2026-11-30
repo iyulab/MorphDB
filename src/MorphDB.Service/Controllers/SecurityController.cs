@@ -11,6 +11,7 @@ namespace MorphDB.Service.Controllers;
 [ApiController]
 [RejectUnknownInput]
 [Route("api/security")]
+[ManagedBySecret("Policies are changed with a secret: a token is what a policy is asked about, and does not write one.")]
 [RequireProject]
 public sealed class SecurityController : ControllerBase
 {

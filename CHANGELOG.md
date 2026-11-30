@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Changed
+
+- **Breaking: a token changes no structure.** A request authenticated by a token (`Security__Tokens__Issuer`) is
+  answered `403` (`FORBIDDEN`) by every route that creates, changes or deletes a table, column, index, relation, view
+  or row-level security policy, and by the refresh of a materialized view (`POST`, `PATCH` and `DELETE` under
+  `/api/schema`, `/api/security/policies` and `/api/views`). These routes answered a token as they answer a secret, so
+  a person could rewrite or delete the policy that decides which rows that person reads — `PATCH` its expression to
+  `true`, and every row of the table was theirs to read — and could drop the table. A token still reads the structure:
+  the table list, a table's description and history, its policies, the views and their rows. Nothing changes for a
+  secret — the master secret or an issued one — nor for a service that enforces none. **What to do before upgrading:**
+  send schema, view and policy changes with a secret; an application that let signed-in people change structure
+  through MorphDB with their own token has to make those calls itself, with a secret, after deciding who may.
+
+### Added
+
+- **A caller's security context says which kind of credential it came in with** — `SecurityContext.Credential`
+  (`CallerCredential.None`, `Secret` or `Token`) in `MorphDB.Core`. A secret and a token both leave `IsAuthenticated`
+  set; this is what tells them apart, and what the refusal above reads. A context built in-process without it is
+  `None`, as before.
+
 ## 0.38.0
 
 A minor that stops the service from storing something other than what it was sent. A `decimal` column refuses a number
