@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.38.0
+
+A minor that stops the service from storing something other than what it was sent. A `decimal` column refuses a number
+it cannot hold exactly — on a write through every door, and as a filter value — where it stored and compared the
+rounded number with a success. A `default` for a number or boolean column has to be a value of that type; such a
+default is written into the column's definition unquoted, and text that was not a number reached the database as part
+of the statement. A transaction stores a non-integer number as written rather than cut to about fifteen digits. A table
+declared with the same column twice, and a column named `project_id` in any case, are refused by name. A view read
+takes at most 1000 rows. `Npgsql` moves to 11.0.0. Breaking: writes, filters and defaults that were accepted and
+changed in silence are now answered `400` or `409` — see the entries marked Breaking under Changed.
+
 ### Changed
 
 - **Breaking: a `decimal` column refuses a number it cannot hold exactly.** A value of a `decimal` column keeps 28–29

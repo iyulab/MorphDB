@@ -2,9 +2,9 @@
 
 > **This document describes `main`, which is ahead of what you can run.** Anything here the
 > published image does not serve yet carries a **Since x.y.z** marker naming the release that will
-> bring it. Everything else is in the published version, **0.37.0** — the one the README pins.
+> bring it. Everything else is in the published version, **0.38.0** — the one the README pins.
 > To read the reference for a release rather than for `main`, open this file at its tag:
-> `docs/API.md` at `v0.37.0`.
+> `docs/API.md` at `v0.38.0`.
 >
 > The marker is one-directional by nature: it can say that a documented behaviour is unreleased,
 > and no check can find a behaviour someone forgot to mark. What is held is that a marker names a
@@ -181,7 +181,7 @@ the type, not to the storage, so two types that share a storage column are still
 | `longtext` | | `text` | |
 | `integer` | `int` | `integer` | Widens to `biginteger` and `decimal` — see [Update Column](#update-column) |
 | `biginteger` | `bigint`, `long` | `bigint` | |
-| `decimal` | `number`, `float`, `double` | `numeric` | Holds 28–29 significant digits and at most 28 decimal places. *Since 0.38.0* a number with more is refused with `400` (`VALIDATION_ERROR` on a write, as a value of the wrong type is) — 0.37.0 stores it rounded. How a number is spelled does not matter: `1e3`, `1000` and `1000.00` are one value |
+| `decimal` | `number`, `float`, `double` | `numeric` | Holds 28–29 significant digits and at most 28 decimal places. A number with more is refused with `400` (`VALIDATION_ERROR` on a write, as a value of the wrong type is), not stored rounded. How a number is spelled does not matter: `1e3`, `1000` and `1000.00` are one value |
 | `boolean` | `bool` | `boolean` | |
 | `date` | | `date` | |
 | `datetime` | `timestamp` | `timestamptz` | |
@@ -282,10 +282,9 @@ matches nothing for `in` and everything for `notin`. A list written any other wa
 `null` in the list is refused with `400` (`isnull` is the condition that matches an empty column). The
 query body (`POST /api/data/{table}/query`) and the aggregate filter take the same two operators with a
 JSON array as `value`. Numbers and instants are read the same on every server (invariant
-culture; an instant keeps its offset). *Since 0.38.0* a number compared with a `decimal` column is the
+culture; an instant keeps its offset). A number compared with a `decimal` column is the
 number as written — digits, a decimal point, an exponent (`1e3`), and no thousands separator — and one with
-more digits than the column's values hold (`1e-30`) is refused with `400`; 0.37.0 reads `1,5` as 15 and
-compares a number it cannot hold as the value it rounds to. A malformed condition is refused with `400` rather than skipped,
+more digits than the column's values hold (`1e-30`) is refused with `400`. A malformed condition is refused with `400` rather than skipped,
 since a dropped condition widens the result — and, for a bulk update or delete, the rows written.
 
 The same conditions select rows for `DELETE /api/batch/data/{table}?filter=…` (repeatable) and for
@@ -298,7 +297,7 @@ applies — alongside `select`, `orderBy` (`column:asc|desc`, comma-separated) a
 column the view does not have, or a condition the view cannot answer (`between`), is refused with `400`
 (`INVALID_FILTER`).
 
-*Since 0.38.0* `take` is at most 1000 rows (default 50). A larger `take` is refused with `400`
+`take` is at most 1000 rows (default 50). A larger `take` is refused with `400`
 (`INVALID_ARGUMENT`); a table list cuts a larger `pageSize` instead. The view read pages by the caller's own
 `skip`, so a page cut without a word would leave rows that no later page reads.
 
@@ -1279,7 +1278,7 @@ error code, not applied.
 
 | Field | Accepted | Rejected (`400`) |
 |-------|----------|------------------|
-| `default` | A literal (`0`, `pending`, `O'Brien` — quoted for you), or one of `gen_random_uuid()`, `now()`, `transaction_timestamp()`, `statement_timestamp()`, `clock_timestamp()` | Any other value containing parentheses → `INVALID_DEFAULT`. *Since 0.38.0* a default for an `integer`, `biginteger`, `decimal` or `boolean` column that is not a value of that type — for `decimal`, also a number with more digits than the column's values hold — → `INVALID_DEFAULT`; 0.37.0 writes it into the column's definition as given. Notably `uuid_generate_v4()`: it needs the `uuid-ossp` extension, which managed PostgreSQL does not grant. Use `gen_random_uuid()`. |
+| `default` | A literal (`0`, `pending`, `O'Brien` — quoted for you), or one of `gen_random_uuid()`, `now()`, `transaction_timestamp()`, `statement_timestamp()`, `clock_timestamp()` | Any other value containing parentheses → `INVALID_DEFAULT`. A default for an `integer`, `biginteger`, `decimal` or `boolean` column that is not a value of that type — for `decimal`, also a number with more digits than the column's values hold — → `INVALID_DEFAULT`: such a default is written into the column's definition unquoted. Notably `uuid_generate_v4()`: it needs the `uuid-ossp` extension, which managed PostgreSQL does not grant. Use `gen_random_uuid()`. |
 | `check` | The CHECK grammar: `<field> <op> <value>` or `<field> <op> <field>` (op: `>` `>=` `<` `<=` `=` `==` `!=` `<>`; value: a `'quoted string'`, number, `true`/`false`/`null`), `<field> MATCHES '<regex>'`, combined with `AND`/`OR` and parentheses — `age >= 0 AND age <= 150`, `status = 'a)b'`, `email MATCHES '^[^@]+@[^@]+$'` | Anything else — SQL functions, `IN`, `BETWEEN`, the `~` operator (use `MATCHES`) → `INVALID_ARGUMENT` listing the supported forms. A field the table does not have is refused the same way, naming the field: a misspelt name would be stored and never constrain anything. The same gate applies when a table is created, a column is added and a column is changed |
 | index `where` | Any predicate that stays within itself — `age >= 0`, `status = 'a)b'` | Unbalanced parentheses or quotes, a statement separator, or a comment → `INVALID_EXPRESSION` |
 
@@ -1640,8 +1639,6 @@ start-up. Streamable HTTP, stateless.
 | `describe_views` | The project's views — each one's name, base table and columns, and whether it is a materialized view (a stored copy) and when that copy was last refreshed |
 | `read_view` | One page of a view's rows — `select`, `filter` (`column:op:value`), `orderBy`, `page`, `pageSize` as on `GET /api/views/{name}/data`, read through the row-level rules of the tables the view reads. The result says whether the view is materialized and when it was last refreshed, so a stored copy is not taken for the live rows |
 
-*Since 0.38.0 `read_view` stops at 1000 rows. The other bounds below are already those of 0.37.0.*
-
 There is no tool that writes. A page is capped at `MaxPageSize`; `hasNext` says whether more follow. `query_records`
 and `read_view` read by the REST reads' rules, so a page of rows is at most 1000 even when `MaxPageSize` is set
 higher — the result's `pageSize` says the size it used, and the next `page` starts where that one ended. `aggregate`
@@ -1972,7 +1969,7 @@ both.
 | 400 | `JOB_NOT_COMPLETED` | Reading the result of a bulk job that has not finished |
 | 400 | `NOT_MATERIALIZED` | Refreshing or reading a view that is not materialized |
 | 400 | `INVALID_NAME` | A table or column name that is empty or over the length limit, or a column name with a leading underscore (those are the system columns') |
-| 400 | `RESERVED_NAME` | A name in the space the system reserves for itself: a column named `project_id` (in any case; *Since 0.38.0* — 0.37.0 answers the exact name `409` `DUPLICATE_NAME` and creates a table with `Project_ID`), or the system prefix on a table |
+| 400 | `RESERVED_NAME` | A name in the space the system reserves for itself: a column named `project_id` (in any case), or the system prefix on a table |
 | 400 | `SYSTEM_COLUMN` | An attempt to alter or drop a column the table owns rather than the caller |
 | 400 | `UNSAFE_TYPE_CAST` | A column type change whose existing values cannot be converted — export, reload, and change the declaration instead |
 | 400 | `INVALID_OPERATION` | A schema operation that is well-formed but cannot apply to this target — creating, refreshing or reading a materialized view over a table that has a row-level security policy that narrows reads (`Select` or `All`), or giving such a policy to a table a materialized view reads |
@@ -1990,7 +1987,7 @@ both.
 | 403 | `FORBIDDEN` | The secret is recognized but may not do this — it is confined to another project, or the route requires the master secret. Also a write a row-level security policy refuses: a policy of the table does not admit the row the write would create or leave |
 | 404 | `NOT_FOUND` | Another addressable resource (entity set, policy…) does not exist |
 | 409 | `ROW_REFERENCED` | Deleting a row (by id, by filter, through OData or GraphQL) that rows of another table still reference through an enforcing relation — delete or re-point those rows first, or declare the relation with `onDelete` `cascade` or `set-null`. A bulk delete is one statement, so nothing it selected is deleted |
-| 409 | `DUPLICATE_NAME` | Creating or renaming a table, column, index or view under a name that is taken — also when the request that took it is still in flight. A table declared with one column name twice, in any case (`qty` and `QTY`), is answered the same way (*Since 0.38.0* — 0.37.0 answers `400` `DDL_EXECUTION_FAILED` for the same spelling and creates the table for spellings that differ by case) |
+| 409 | `DUPLICATE_NAME` | Creating or renaming a table, column, index or view under a name that is taken — also when the request that took it is still in flight. A table declared with one column name twice, in any case (`qty` and `QTY`), is answered the same way |
 | 409 | `DUPLICATE_SLUG` | Creating a project under a slug that is taken |
 | 409 | `DUPLICATE_PROJECT_ID` | Creating a project under an id that is taken — only reachable when the request chooses the id. A deleted project still holds its id |
 | 409 | `SCHEMA_VERSION_CONFLICT` | An optimistic schema update lost the race |
