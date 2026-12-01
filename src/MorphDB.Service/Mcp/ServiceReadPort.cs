@@ -159,7 +159,8 @@ internal sealed class ServiceReadPort(
                 materialized ? read.Metadata!.LastRefreshedAt : null,
                 materialized && read.Metadata!.IsStale);
         }
-        catch (Exception e) when (e is ArgumentException or NotFoundException or ValidationException)
+        // A token that is refused a stored copy is told why and what to do, as REST tells it with 403.
+        catch (Exception e) when (e is ArgumentException or NotFoundException or ValidationException or ForbiddenException)
         {
             throw new MorphReadRefusedException(e.Message, e);
         }

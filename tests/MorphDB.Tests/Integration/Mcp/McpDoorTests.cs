@@ -554,6 +554,36 @@ public class McpDoorTests
         copy.StructuredContent!.Value.GetProperty("lastRefreshedAt").ValueKind.Should().Be(JsonValueKind.String);
     }
 
+    // A token cannot read the stored copy of a table that has no policy (the copy is no policy's to filter). The door says
+    // so in the refusal's own words, as REST does with 403, and a secret still reads the copy and is told it is one.
+    [Fact]
+    public async Task A_stored_copy_of_a_table_with_no_policy_is_refused_to_a_token_in_the_refusals_own_words()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var master = RestAs(MasterSecret);
+        var table = $"mcp_nopol_{Guid.NewGuid():N}"[..28];
+        (await master.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = table,
+            Columns = [new CreateColumnApiRequest { Name = "code", Type = "text", Nullable = false }],
+        }, ct)).EnsureSuccessStatusCode();
+        (await master.PostAsJsonAsync($"/api/data/{table}", new Dictionary<string, object?> { ["code"] = "r1" }, ct)).EnsureSuccessStatusCode();
+        var stored = await ViewOverAsync(table, materialized: true);
+        (await master.PostAsync($"/api/views/{stored}/refresh", null, ct)).EnsureSuccessStatusCode();
+        var call = new Dictionary<string, object?> { ["view"] = stored };
+
+        await using var alice = await McpAs(Token("alice"));
+        var refused = await alice.CallToolAsync("read_view", call, cancellationToken: ct);
+        refused.IsError.Should().BeTrue("a token reads no copy of a table that has no policy");
+        Text(refused).Should().Contain(stored).And.Contain("cannot be read with a token").And.Contain("Read it with a secret");
+
+        await using var secret = await McpAs(MasterSecret);
+        var read = await secret.CallToolAsync("read_view", call, cancellationToken: ct);
+        read.IsError.Should().NotBe(true, Text(read));
+        read.StructuredContent!.Value.GetProperty("materialized").GetBoolean().Should().BeTrue();
+        read.StructuredContent!.Value.GetProperty("rows").GetArrayLength().Should().Be(1);
+    }
+
     [Fact]
     public async Task A_view_page_is_capped_by_the_door_and_says_when_more_follow()
     {
