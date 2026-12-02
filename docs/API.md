@@ -2,9 +2,9 @@
 
 > **This document describes `main`, which is ahead of what you can run.** Anything here the
 > published image does not serve yet carries a **Since x.y.z** marker naming the release that will
-> bring it. Everything else is in the published version, **0.39.0** — the one the README pins.
+> bring it. Everything else is in the published version, **0.40.0** — the one the README pins.
 > To read the reference for a release rather than for `main`, open this file at its tag:
-> `docs/API.md` at `v0.39.0`.
+> `docs/API.md` at `v0.40.0`.
 >
 > The marker is one-directional by nature: it can say that a documented behaviour is unreleased,
 > and no check can find a behaviour someone forgot to mark. What is held is that a marker names a
@@ -1589,7 +1589,7 @@ the configuration. It then runs as the person it names:
 
 A token that fails any check is answered `401 UNAUTHENTICATED` — it is never read as anonymous. A
 token whose role claim is `master` or `service` is answered `403 FORBIDDEN`: **a token never bypasses
-row-level security**, and a table a token reads has to carry a policy — *Since 0.40.0* a table with none is
+row-level security**, and a table a token reads has to carry a policy — a table with none is
 [closed to a token](#a-table-with-no-policy). Starting the service with
 `Security__Tokens__Issuer` but no master secret fails at start-up, as does an issuer without an
 audience.
@@ -1604,9 +1604,9 @@ audience.
 - **`X-Project-Id` chooses a project; it does not grant access to it.** The master secret, an unconfined secret and every
   person's token can name any project. Only a secret issued with a `projectId` is held to that project.
 - **A token authenticates a person, not a project.** Row-level security is the only thing that decides what a token
-  reads and writes, in every project it names. *Since 0.40.0* a table with no policy is
+  reads and writes, in every project it names. A table with no policy is
   [closed to a token](#a-table-with-no-policy): it reads no row of the table and writes none, until a policy says which
-  rows it may. 0.39.0 shows every row of such a table to every valid token. A secret reads and writes a table with no
+  rows it may. A release before 0.40.0 shows every row of such a table to every valid token — upgrade. A secret reads and writes a table with no
   policy as before.
 - **A token changes rows, not the structure they live in.** Every route that creates, changes or deletes
   a table, column, index, relation, view or policy — and the refresh of a materialized view — answers a token with
@@ -1729,7 +1729,7 @@ name. Anything else is refused with `400 VALIDATION_ERROR`.)
 
 ### A table with no policy
 
-*Since 0.40.0* a table with no active policy is **closed to a person's token**. 0.39.0 shows every row of such a
+A table with no active policy is **closed to a person's token**. A release before 0.40.0 shows every row of such a
 table to every valid token and lets it write any row.
 
 | A request with a token, on a table with no active policy | Answer |
@@ -1762,7 +1762,7 @@ deactivating a table's last active policy closes it to tokens again.
 { "name": "owner_reads_only", "tableName": "orders", "policyType": "Select", "expression": "owner_id = {{user_id}}" }
 ```
 
-The policy that restores what 0.39.0 did for one table — every row, to every valid token, for every command — is
+The policy that restores what a release before 0.40.0 did for one table — every row, to every valid token, for every command — is
 
 ```json
 { "name": "open_to_tokens", "tableName": "orders", "policyType": "All", "expression": "true" }
@@ -1792,7 +1792,7 @@ function that does not exist, or a comparison PostgreSQL cannot type is refused 
 keeps reading as it did. The stored policy and PostgreSQL's are written together: there is no
 moment at which one exists without the other.
 Deactivating a policy or deleting it removes it from PostgreSQL too — and when it was the table's last active
-policy, the table is [one with no policy](#a-table-with-no-policy) again, which *Since 0.40.0* closes it to a token.
+policy, the table is [one with no policy](#a-table-with-no-policy) again, which closes it to a token.
 
 **What a policy costs a read.** PostgreSQL evaluates a policy before any condition of the request that could reveal a
 row the policy hides, so on a table with a policy it answers a filter from an index only when the comparison is one it

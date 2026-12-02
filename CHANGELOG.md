@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.40.0
+
+A person's token no longer reads or writes a table that has no row-level security policy: such a table is closed to a
+token until a policy says which rows it may. Breaking for an application that reads or writes through a token a table
+it never gave a policy, and for the deployment: a second database role, `morphdb_token`, has to exist before this
+version starts — see the entries under Changed. Nothing changes for a caller that uses a secret, or for a table that
+has a policy.
 
 ### Changed
 
