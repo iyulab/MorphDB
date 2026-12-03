@@ -324,6 +324,11 @@ public class CheckValidatorTests
     [InlineData("due >= '2026-01-01'", MorphDataType.Date, "\"2026-01-01\"", true)]
     [InlineData("at < '2026-01-01T00:00:00Z'", MorphDataType.DateTime, "\"2026-01-01T08:00:00+09:00\"", true)]
     [InlineData("at < '2026-01-01T00:00:00Z'", MorphDataType.DateTime, "\"2025-12-31T20:00:00-05:00\"", false)]
+    [InlineData("due MATCHES '^2026-'", MorphDataType.Date, "\"2025-12-31\"", false)]      // a pattern reads the text
+    [InlineData("due MATCHES '^2026-'", MorphDataType.Date, "\"2026-01-01\"", true)]
+    [InlineData("ref MATCHES '^a'", MorphDataType.Uuid, "\"b0000000-0000-0000-0000-000000000000\"", false)]
+    [InlineData("due > 'next'", MorphDataType.Date, "\"2026-01-01\"", false)]              // no date to compare with: text with text
+    [InlineData("ref = 'none'", MorphDataType.Uuid, "\"b0000000-0000-0000-0000-000000000000\"", false)]
     public void ACheck_IsJudgedOnTheValueAsTheColumnStoresIt(string expression, MorphDataType type, string json, bool satisfied)
     {
         var column = expression.Split(' ')[0];

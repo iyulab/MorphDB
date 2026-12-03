@@ -274,7 +274,7 @@ public sealed partial class CheckValidator : IValidator
         var matchesMatch = Infrastructure.CheckGrammar.MatchesPattern().Match(expression);
         if (matchesMatch.Success)
         {
-            if (read(matchesMatch.Groups["field"].Value.Trim())?.Value is string text)
+            if (read(matchesMatch.Groups["field"].Value.Trim())?.Written is { } text)
             {
                 try
                 {

@@ -1133,7 +1133,9 @@ the CHECK on any row it matches.
 point, treats those within `0.0001` as equal and does not hold a boolean column's CHECK). A number keeps every digit it
 was written with, and `=` is equality, not closeness; a date or a time is compared as one, whether the request wrote it
 or the row stores it; text is compared as text (ordinally), so `code = '007'` does not hold for `7`. A literal is read
-in the invariant culture.
+in the invariant culture. A pattern (`MATCHES`) reads the text a value was written as, and two sides the column's type
+cannot compare are compared as that text; where one of them did not come as text (a boolean column compared with a
+number, a pattern on a number) the comparison passes.
 
 ### Auto-Apply Options
 

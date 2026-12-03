@@ -13,13 +13,17 @@ namespace MorphDB.Npgsql.Pipeline.Validators;
 /// </summary>
 /// <param name="Value">The value, never null.</param>
 /// <param name="Type">The type of the column the value belongs to, or is compared with; null when no column names it.</param>
-internal sealed record CheckOperand(object Value, MorphDataType? Type)
+/// <param name="Written">
+/// The text the value came as, or null when it did not come as text. A pattern reads it, and so does a comparison the
+/// types cannot make: a date compared with a word is still two pieces of text.
+/// </param>
+internal sealed record CheckOperand(object Value, MorphDataType? Type, string? Written = null)
 {
     /// <summary>The operand for a field's value, or null when there is no value.</summary>
     public static CheckOperand? Of(object? raw, MorphDataType? type)
     {
         var value = raw is JsonElement element ? Unwrap(element) : raw;
-        return value is null or DBNull ? null : new CheckOperand(Typed(value, type) ?? value, type);
+        return value is null or DBNull ? null : new CheckOperand(Typed(value, type) ?? value, type, value as string);
     }
 
     /// <summary>
@@ -31,7 +35,7 @@ internal sealed record CheckOperand(object Value, MorphDataType? Type)
         if (text.Length >= 2 && text[0] == text[^1] && text[0] is '\'' or '"')
         {
             var quoted = text[1..^1];
-            return new CheckOperand(Typed(quoted, type) ?? quoted, type);
+            return new CheckOperand(Typed(quoted, type) ?? quoted, type, quoted);
         }
 
         if (text.Equals("null", StringComparison.OrdinalIgnoreCase))
@@ -42,12 +46,13 @@ internal sealed record CheckOperand(object Value, MorphDataType? Type)
     }
 
     /// <summary>
-    /// Whether <paramref name="left"/> <paramref name="op"/> <paramref name="right"/> holds. Two values that cannot be
-    /// compared satisfy it: the evaluator refuses only what it can show is broken.
+    /// Whether <paramref name="left"/> <paramref name="op"/> <paramref name="right"/> holds. Values their types cannot
+    /// compare are compared as the text they came as; when one of them did not come as text, they satisfy it: the
+    /// evaluator refuses only what it can show is broken.
     /// </summary>
     public static bool Satisfies(CheckOperand left, string op, CheckOperand right)
     {
-        if (Compare(left.Value, right.Value) is not { } order)
+        if ((Compare(left.Value, right.Value) ?? CompareWritten(left, right)) is not { } order)
             return true;
 
         return op switch
@@ -80,6 +85,9 @@ internal sealed record CheckOperand(object Value, MorphDataType? Type)
         (Guid a, Guid b) => a.CompareTo(b),
         _ => null
     };
+
+    private static int? CompareWritten(CheckOperand left, CheckOperand right) =>
+        left.Written is { } a && right.Written is { } b ? string.CompareOrdinal(a, b) : null;
 
     private static DateTimeOffset Midnight(DateOnly date) => new(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
 
