@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Dapper;
 using MorphDB.Core.Models;
@@ -52,7 +53,7 @@ public sealed partial class CheckValidator : IValidator
 
         var stored = isChange ? context.ExistingData ?? await ReadStoredRowAsync(context) : null;
 
-        foreach (var violation in Violations(checks, context.Data, stored))
+        foreach (var violation in Violations(context.Table, checks, context.Data, stored))
         {
             ((WriteContext)context).AddError(violation.Field, ValidationErrorCodes.CheckViolation, violation.Message, violation.Value);
         }
@@ -66,6 +67,7 @@ public sealed partial class CheckValidator : IValidator
     /// (<paramref name="stored"/>, when there is one) under the ones the change names.
     /// </summary>
     internal static IEnumerable<CheckViolation> Violations(
+        TableMetadata table,
         IEnumerable<ColumnMetadata> checks,
         IDictionary<string, object?> change,
         IDictionary<string, object?>? stored)
@@ -78,23 +80,31 @@ public sealed partial class CheckValidator : IValidator
                 row[field] = named;
         }
 
+        var types = new Dictionary<string, MorphDataType>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in table.Columns)
+            types[column.LogicalName] = column.DataType;
+
+        // Every field a CHECK reads, as its column stores it: what the request wrote and what the row holds are then
+        // the same kind of value, and a comparison between them says what the database would.
+        CheckOperand? Read(string field) => row.TryGetValue(field, out var raw)
+            ? CheckOperand.Of(raw, types.TryGetValue(field, out var type) ? type : null)
+            : null;
+
         foreach (var column in checks)
         {
-            if (!row.TryGetValue(column.LogicalName, out var value))
+            if (!row.TryGetValue(column.LogicalName, out var raw))
                 continue;
 
-            // REST binding delivers values as JsonElement; the in-memory comparisons below
-            // (`is string`, MATCHES) do not match a JsonElement and would silently bypass the
-            // constraint. Unwrap to a CLR value so string/regex CHECKs are actually enforced.
-            value = JsonValueConverter.ToClrValue(value);
-
-            if (!EvaluateCheckExpression(column.CheckExpression!, column.LogicalName, value, row))
+            if (!EvaluateCheckExpression(column.CheckExpression!, Read(column.LogicalName), Read))
             {
+                // The value as it was given, a number with every digit it was written with.
+                var value = Read(column.LogicalName)?.Value is decimal number ? number : JsonValueConverter.ToClrValue(raw);
+                var shown = Convert.ToString(value, CultureInfo.InvariantCulture);
                 yield return new CheckViolation(
                     column.LogicalName,
                     change.ContainsKey(column.LogicalName)
-                        ? $"Value '{value}' violates check constraint: {column.CheckExpression}"
-                        : $"The row would violate check constraint '{column.CheckExpression}': '{column.LogicalName}' is {value} and this change leaves it so.",
+                        ? $"Value '{shown}' violates check constraint: {column.CheckExpression}"
+                        : $"The row would violate check constraint '{column.CheckExpression}': '{column.LogicalName}' is {shown} and this change leaves it so.",
                     value);
             }
         }
@@ -183,13 +193,12 @@ public sealed partial class CheckValidator : IValidator
     ///           field1 &gt; field2, field1 &lt; field2, etc.
     /// Also supports: expr1 AND expr2, expr1 OR expr2, and nested expressions.
     /// </summary>
-    private static bool EvaluateCheckExpression(
-        string expression,
-        string columnName,
-        object? value,
-        IDictionary<string, object?> data)
+    /// <param name="expression">The CHECK, or one part of it.</param>
+    /// <param name="own">The value of the column that carries the CHECK; a CHECK on no value passes, as in SQL.</param>
+    /// <param name="read">The value of a field the expression names, or null when the row has none.</param>
+    private static bool EvaluateCheckExpression(string expression, CheckOperand? own, Func<string, CheckOperand?> read)
     {
-        if (value is null)
+        if (own is null)
             return true; // NULL values bypass check constraints
 
         expression = expression.Trim();
@@ -205,7 +214,7 @@ public sealed partial class CheckValidator : IValidator
         if (orSplit.Count > 1)
         {
             // OR: true if any sub-expression is true
-            return orSplit.Any(subExpr => EvaluateCheckExpression(subExpr, columnName, value, data));
+            return orSplit.Any(subExpr => EvaluateCheckExpression(subExpr, own, read));
         }
 
         // Check for AND operator
@@ -213,21 +222,17 @@ public sealed partial class CheckValidator : IValidator
         if (andSplit.Count > 1)
         {
             // AND: true only if all sub-expressions are true
-            return andSplit.All(subExpr => EvaluateCheckExpression(subExpr, columnName, value, data));
+            return andSplit.All(subExpr => EvaluateCheckExpression(subExpr, own, read));
         }
 
         // Evaluate as simple expression
-        return EvaluateSimpleExpression(expression, columnName, value, data);
+        return EvaluateSimpleExpression(expression, read);
     }
 
     /// <summary>
     /// Evaluates a simple (non-compound) check expression.
     /// </summary>
-    private static bool EvaluateSimpleExpression(
-        string expression,
-        string columnName,
-        object? value,
-        IDictionary<string, object?> data)
+    private static bool EvaluateSimpleExpression(string expression, Func<string, CheckOperand?> read)
     {
         expression = expression.Trim();
 
@@ -242,15 +247,11 @@ public sealed partial class CheckValidator : IValidator
         var simpleMatch = Infrastructure.CheckGrammar.SimplePattern().Match(expression);
         if (simpleMatch.Success)
         {
-            var field = simpleMatch.Groups["field"].Value.Trim();
-            var op = simpleMatch.Groups["op"].Value.Trim();
-            var compareValue = simpleMatch.Groups["value"].Value.Trim();
-
-            // Get the value for this field
-            var fieldValue = GetFieldValue(field, columnName, value, data);
-            if (fieldValue is not null)
+            var field = read(simpleMatch.Groups["field"].Value.Trim());
+            if (field is not null)
             {
-                return CompareValues(fieldValue, op, ParseValue(compareValue));
+                var literal = CheckOperand.Literal(simpleMatch.Groups["value"].Value.Trim(), field.Type);
+                return literal is null || CheckOperand.Satisfies(field, simpleMatch.Groups["op"].Value.Trim(), literal);
             }
         }
 
@@ -259,16 +260,12 @@ public sealed partial class CheckValidator : IValidator
         var crossFieldMatch = Infrastructure.CheckGrammar.CrossFieldPattern().Match(expression);
         if (crossFieldMatch.Success)
         {
-            var field1 = crossFieldMatch.Groups["field1"].Value.Trim();
-            var op = crossFieldMatch.Groups["op"].Value.Trim();
-            var field2 = crossFieldMatch.Groups["field2"].Value.Trim();
+            var left = read(crossFieldMatch.Groups["field1"].Value.Trim());
+            var right = read(crossFieldMatch.Groups["field2"].Value.Trim());
 
-            var value1 = GetFieldValue(field1, columnName, value, data);
-            var value2 = GetFieldValue(field2, columnName, value, data);
-
-            if (value1 is not null && value2 is not null)
+            if (left is not null && right is not null)
             {
-                return CompareValues(value1, op, value2);
+                return CheckOperand.Satisfies(left, crossFieldMatch.Groups["op"].Value.Trim(), right);
             }
         }
 
@@ -277,17 +274,13 @@ public sealed partial class CheckValidator : IValidator
         var matchesMatch = Infrastructure.CheckGrammar.MatchesPattern().Match(expression);
         if (matchesMatch.Success)
         {
-            var field = matchesMatch.Groups["field"].Value.Trim();
-            var pattern = matchesMatch.Groups["pattern"].Value;
-
-            var fieldValue = GetFieldValue(field, columnName, value, data);
-            if (fieldValue is string strValue)
+            if (read(matchesMatch.Groups["field"].Value.Trim())?.Value is string text)
             {
                 try
                 {
-                    return Regex.IsMatch(strValue, pattern);
+                    return Regex.IsMatch(text, matchesMatch.Groups["pattern"].Value);
                 }
-                catch
+                catch (ArgumentException)
                 {
                     return true; // Invalid regex patterns pass validation
                 }
@@ -297,146 +290,5 @@ public sealed partial class CheckValidator : IValidator
 
         // Unknown expression format, assume valid
         return true;
-    }
-
-    /// <summary>
-    /// Gets the value for a field, either from the current column or from the data dictionary.
-    /// </summary>
-    private static object? GetFieldValue(string field, string columnName, object? currentValue, IDictionary<string, object?> data)
-    {
-        if (field.Equals(columnName, StringComparison.OrdinalIgnoreCase))
-        {
-            return currentValue;
-        }
-
-        // Cross-field lookups read straight from the payload, so unwrap JsonElement here too.
-        return data.TryGetValue(field, out var fieldValue) ? JsonValueConverter.ToClrValue(fieldValue) : null;
-    }
-
-    private static bool CompareValues(object? left, string op, object? right)
-    {
-        if (left is null || right is null)
-            return true;
-
-        // Try numeric comparison
-        if (TryConvertToDouble(left, out var leftNum) && TryConvertToDouble(right, out var rightNum))
-        {
-            return op switch
-            {
-                ">" => leftNum > rightNum,
-                ">=" => leftNum >= rightNum,
-                "<" => leftNum < rightNum,
-                "<=" => leftNum <= rightNum,
-                "=" or "==" => Math.Abs(leftNum - rightNum) < 0.0001,
-                "!=" or "<>" => Math.Abs(leftNum - rightNum) >= 0.0001,
-                _ => true
-            };
-        }
-
-        // Try date comparison
-        if (left is DateTimeOffset leftDate && right is DateTimeOffset rightDate)
-        {
-            return op switch
-            {
-                ">" => leftDate > rightDate,
-                ">=" => leftDate >= rightDate,
-                "<" => leftDate < rightDate,
-                "<=" => leftDate <= rightDate,
-                "=" or "==" => leftDate == rightDate,
-                "!=" or "<>" => leftDate != rightDate,
-                _ => true
-            };
-        }
-
-        if (left is DateTime leftDt && right is DateTime rightDt)
-        {
-            return op switch
-            {
-                ">" => leftDt > rightDt,
-                ">=" => leftDt >= rightDt,
-                "<" => leftDt < rightDt,
-                "<=" => leftDt <= rightDt,
-                "=" or "==" => leftDt == rightDt,
-                "!=" or "<>" => leftDt != rightDt,
-                _ => true
-            };
-        }
-
-        // MATCHES / ~ operator (regex)
-        if (op is "MATCHES" or "~")
-        {
-            if (left is string s && right is string p)
-            {
-                try
-                {
-                    return Regex.IsMatch(s, p);
-                }
-                catch
-                {
-                    return true;
-                }
-            }
-            return true;
-        }
-
-        // String comparison
-        if (left is string leftStr && right is string rightStr)
-        {
-            var comparison = string.Compare(leftStr, rightStr, StringComparison.Ordinal);
-            return op switch
-            {
-                ">" => comparison > 0,
-                ">=" => comparison >= 0,
-                "<" => comparison < 0,
-                "<=" => comparison <= 0,
-                "=" or "==" => comparison == 0,
-                "!=" or "<>" => comparison != 0,
-                _ => true
-            };
-        }
-
-        return true;
-    }
-
-    private static bool TryConvertToDouble(object? value, out double result)
-    {
-        result = 0;
-        if (value is null)
-            return false;
-
-        return value switch
-        {
-            double d => (result = d) == d,
-            float f => (result = f) == f,
-            decimal m => (result = (double)m) == (double)m,
-            int i => (result = i) == i,
-            long l => (result = l) == l,
-            short s => (result = s) == s,
-            _ => double.TryParse(value.ToString(), out result)
-        };
-    }
-
-    private static object? ParseValue(string value)
-    {
-        // Remove quotes if present
-        if ((value.StartsWith('"') && value.EndsWith('"')) ||
-            (value.StartsWith('\'') && value.EndsWith('\'')))
-        {
-            return value[1..^1];
-        }
-
-        // Try parse as number
-        if (double.TryParse(value, out var num))
-        {
-            return num;
-        }
-
-        // Try parse as boolean
-        if (bool.TryParse(value, out var boolVal))
-        {
-            return boolVal;
-        }
-
-        return value;
     }
 }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Dapper;
 using MorphDB.Core.Abstractions;
 using MorphDB.Core.Exceptions;
+using MorphDB.Core.Infrastructure;
 using MorphDB.Core.Models;
 using MorphDB.Npgsql.Infrastructure;
 using MorphDB.Npgsql.Query;
@@ -356,9 +357,29 @@ public sealed class PostgresAggregationService : IAggregationService
 
             // Use the full aggregate expression, not the alias (PostgreSQL doesn't allow aliases in HAVING)
             var aggSql = BuildAggregationSql(source, agg);
-            query.HavingRaw($"{aggSql} {op} ?", having.Value);
+            query.HavingRaw($"{aggSql} {op} ?", HavingValue(source, agg, having));
         }
     }
+
+    /// <summary>
+    /// A having value read as what its aggregate is: a min or a max compares as its column does, a count, a sum and an
+    /// average as a number — written as text or not. A value that is not one is the caller's mistake, said before the
+    /// statement is sent.
+    /// </summary>
+    private static object HavingValue(TableSource source, AggregationColumn agg, HavingCondition having) => agg.Function switch
+    {
+        AggregateFunction.ArrayAgg => throw new ArgumentException(
+            $"Having condition on '{having.Alias}': arrayAgg collects a list, which a having condition does not compare."),
+        AggregateFunction.Min or AggregateFunction.Max when agg.Column is not null
+            => source.ValueOf(agg.Column, having.Operator, having.Value)
+                ?? throw new ValidationException(having.Alias, $"The having condition on '{having.Alias}' compares with a value, and none was given."),
+        _ => having.Value switch
+        {
+            byte or short or int or long or float or double or decimal => having.Value,
+            string text when ExactNumber.TryParse(text, out var number) => number,
+            _ => throw new ValidationException(having.Alias, $"'{having.Value}' is not a number the having condition on '{having.Alias}' can compare with."),
+        },
+    };
 
     private static void ApplyOrderBy(SqlKataQuery query, TableSource source, AggregationRequest request)
     {
@@ -411,10 +432,21 @@ public sealed class PostgresAggregationService : IAggregationService
             subQuery.Select(source.Column(groupColumn));
         }
 
-        // If no GROUP BY, count is 1 (single result row)
+        // The groups a having condition drops are not among those the read pages over.
+        if (request.Having is { Count: > 0 })
+        {
+            ApplyHavingConditions(subQuery, source, request);
+        }
+
         if (request.GroupBy.Count == 0)
         {
-            return 1;
+            // One row of aggregates over everything that matched -- unless a having condition drops it.
+            if (request.Having is not { Count: > 0 })
+            {
+                return 1;
+            }
+
+            subQuery.SelectRaw("1");
         }
 
         // Wrap in count query

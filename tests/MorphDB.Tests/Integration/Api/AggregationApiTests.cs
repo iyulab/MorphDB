@@ -331,6 +331,66 @@ public class AggregationApiTests
         result!.Data.Should().HaveCount(2); // electronics (350) and clothing (200)
     }
 
+    [Theory]
+    [InlineData("count", "category", "1")]      // a count compared with a number written as text
+    [InlineData("sum", "amount", "100")]
+    [InlineData("max", "amount", "100")]        // a max compares as its column does
+    public async Task AHavingValueWrittenAsText_IsReadAsWhatTheAggregateIs(string function, string column, string value)
+    {
+        var tableName = await SetupTestTableAsync();
+        await InsertTestDataAsync(tableName);
+
+        var response = await PostHavingAsync(tableName, function, column, value);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("count", "category", "many", "result")]
+    [InlineData("avg", "amount", "many", "result")]
+    [InlineData("max", "amount", "many", "amount")]        // read as its column's value, and refused as one
+    [InlineData("arrayAgg", "amount", "100", "result")]    // a list is not compared with one value
+    public async Task AHavingValueTheAggregateCannotBeComparedWith_IsTheCallersMistake(string function, string column, string value, string named)
+    {
+        var tableName = await SetupTestTableAsync();
+        await InsertTestDataAsync(tableName);
+
+        var response = await PostHavingAsync(tableName, function, column, value);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Contain(named);
+    }
+
+    [Theory]
+    [InlineData(true, 2)]
+    [InlineData(false, 0)]
+    public async Task TheTotalOfGroups_CountsTheGroupsTheHavingKeeps(bool grouped, int kept)
+    {
+        var tableName = await SetupTestTableAsync();
+        await InsertTestDataAsync(tableName);
+
+        // By category the sums are 350, 200 and 25; ungrouped, the one sum is 575.
+        var response = await _client.PostAsJsonAsync($"/api/data/{tableName}/aggregate", new AggregationApiRequest
+        {
+            Aggregations = [new AggregationColumnApiRequest { Function = "sum", Column = "amount", Alias = "result" }],
+            GroupBy = grouped ? ["category"] : [],
+            Having = [new HavingConditionApiRequest { Alias = "result", Operator = grouped ? "gt" : "lt", Value = 100m }],
+            Limit = 1
+        }, TestContext.Current.CancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var result = await response.Content.ReadFromJsonAsync<AggregationApiResponse>(TestContext.Current.CancellationToken);
+        result!.TotalGroups.Should().Be(kept);
+    }
+
+    private Task<HttpResponseMessage> PostHavingAsync(string tableName, string function, string column, string value) =>
+        _client.PostAsJsonAsync($"/api/data/{tableName}/aggregate", new AggregationApiRequest
+        {
+            Aggregations = [new AggregationColumnApiRequest { Function = function, Column = column, Alias = "result" }],
+            GroupBy = ["category"],
+            Having = [new HavingConditionApiRequest { Alias = "result", Operator = "gt", Value = value }]
+        }, TestContext.Current.CancellationToken);
+
     #endregion
 
     #region OrderBy Tests

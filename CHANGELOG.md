@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Breaking: a CHECK compares values as the column's type reads them.** A decimal is compared with every digit it was
+  written with, and `=` / `!=` no longer treat numbers within `0.0001` of each other as equal. Numbers in an expression
+  are read in the invariant culture. Text columns are compared as text: `code = '007'` no longer holds for `7`, and
+  `high > low` orders `"10"` before `"9"`. A write that passed before can now be refused, and one that was refused
+  (`price != 0` with `0.00001`) can now pass. Stored rows are not re-examined.
+
+### Fixed
+
+- A CHECK let through values it should refuse: a decimal that differs from the bound only beyond a double's precision,
+  any value of a boolean column (`done = true` accepted `false`), and a change to one of two dates, which was not
+  compared with the date the row stores. Date-times with different offsets are now compared as instants.
+- A `having` value written as text no longer answers `500`: it is read as what the aggregate is, and one that cannot be
+  (or any condition on an `arrayAgg`) is `400`.
+- The total of groups an aggregation pages over counted the groups its `having` conditions drop.
+
 ## 0.40.0
 
 A person's token no longer reads or writes a table that has no row-level security policy: such a table is closed to a

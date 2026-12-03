@@ -307,6 +307,101 @@ public class CheckValidatorTests
             context.Errors.Should().NotBeEmpty();
     }
 
+    // ---- a CHECK is judged on the values the row will store, as the column's type reads them ----
+
+    [Theory]
+    [InlineData("price <= 100", MorphDataType.Decimal, "100.00000000000000001", false)]   // a double reads it as 100
+    [InlineData("price <= 100", MorphDataType.Decimal, "100.00000000000000000", true)]
+    [InlineData("price != 0", MorphDataType.Decimal, "0.00001", true)]                    // not 0, however close
+    [InlineData("price = 0.1", MorphDataType.Decimal, "0.10005", false)]
+    [InlineData("price < 9007199254740993", MorphDataType.BigInteger, "9007199254740993", false)]
+    [InlineData("price > 0.5", MorphDataType.Decimal, "0.6", true)]
+    [InlineData("done = true", MorphDataType.Boolean, "false", false)]
+    [InlineData("done = true", MorphDataType.Boolean, "true", true)]
+    [InlineData("code = '007'", MorphDataType.Text, "\"7\"", false)]                       // text, not a number
+    [InlineData("code = '007'", MorphDataType.Text, "\"007\"", true)]
+    [InlineData("due >= '2026-01-01'", MorphDataType.Date, "\"2025-12-31\"", false)]
+    [InlineData("due >= '2026-01-01'", MorphDataType.Date, "\"2026-01-01\"", true)]
+    [InlineData("at < '2026-01-01T00:00:00Z'", MorphDataType.DateTime, "\"2026-01-01T08:00:00+09:00\"", true)]
+    [InlineData("at < '2026-01-01T00:00:00Z'", MorphDataType.DateTime, "\"2025-12-31T20:00:00-05:00\"", false)]
+    public void ACheck_IsJudgedOnTheValueAsTheColumnStoresIt(string expression, MorphDataType type, string json, bool satisfied)
+    {
+        var column = expression.Split(' ')[0];
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        var table = TypedTable((column, type, expression));
+
+        var violations = CheckValidator.Violations(table, table.Columns, new Dictionary<string, object?> { [column] = document.RootElement.Clone() }, stored: null);
+
+        violations.Any().Should().Be(!satisfied);
+    }
+
+    [Fact]
+    public void ANumberInACheck_IsReadTheSameInEveryCulture()
+    {
+        var table = TypedTable(("price", MorphDataType.Decimal, "price < 0.5"));
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+
+            CheckValidator.Violations(table, table.Columns, new Dictionary<string, object?> { ["price"] = 0.7m }, stored: null).Should().NotBeEmpty();
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    [Theory]
+    [InlineData("\"2026-01-31\"", false)]
+    [InlineData("\"2026-02-02\"", true)]
+    public void AChangeToOneDate_IsComparedWithTheDateTheRowStores(string json, bool satisfied)
+    {
+        var table = TypedTable(("start_date", MorphDataType.Date, null), ("end_date", MorphDataType.Date, "end_date > start_date"));
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+
+        // The stored row as the database hands it back: a date, not the text a request carries.
+        var violations = CheckValidator.Violations(table, [table.Columns.ElementAt(1)],
+            new Dictionary<string, object?> { ["end_date"] = document.RootElement.Clone() },
+            new Dictionary<string, object?> { ["start_date"] = new DateOnly(2026, 2, 1), ["end_date"] = new DateOnly(2026, 3, 1) });
+
+        violations.Any().Should().Be(!satisfied);
+    }
+
+    [Fact]
+    public void TwoTextColumns_AreComparedAsText()
+    {
+        var table = TypedTable(("low", MorphDataType.Text, null), ("high", MorphDataType.Text, "high > low"));
+
+        CheckValidator.Violations(table, [table.Columns.ElementAt(1)],
+            new Dictionary<string, object?> { ["low"] = "9", ["high"] = "10" }, stored: null).Should().NotBeEmpty();
+    }
+
+    private static TableMetadata TypedTable(params (string Name, MorphDataType Type, string? Check)[] columns)
+    {
+        var tableId = Guid.NewGuid();
+        return new TableMetadata
+        {
+            TableId = tableId,
+            ProjectId = Guid.NewGuid(),
+            LogicalName = "test_table",
+            PhysicalName = "t_test",
+            Columns = [.. columns.Select((c, index) => new ColumnMetadata
+            {
+                ColumnId = Guid.NewGuid(),
+                TableId = tableId,
+                LogicalName = c.Name,
+                PhysicalName = $"c_{c.Name}",
+                DataType = c.Type,
+                NativeType = "unused",
+                OrdinalPosition = index + 1,
+                CheckExpression = c.Check,
+                IsActive = true
+            })],
+            SchemaVersion = 1
+        };
+    }
+
     private static WriteContext CreateMockContextForString(string columnName, string checkExpression, object? value)
     {
         var column = new ColumnMetadata

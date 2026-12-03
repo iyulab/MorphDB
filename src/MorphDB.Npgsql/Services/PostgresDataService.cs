@@ -288,7 +288,7 @@ public sealed class PostgresDataService : IMorphDataService
             .WithCancellation(cancellationToken))
         {
             Dictionary<string, object?> stored = Infrastructure.RowMapper.MapToLogicalDictionary(row, table.Columns);
-            var violation = Pipeline.Validators.CheckValidator.Violations(checks, data, stored).FirstOrDefault();
+            var violation = Pipeline.Validators.CheckValidator.Violations(table, checks, data, stored).FirstOrDefault();
             if (violation is not null)
             {
                 throw new ValidationException($"Write to table '{tableName}' failed: {violation.Message}");

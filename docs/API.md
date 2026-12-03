@@ -644,6 +644,11 @@ other function, or `ARRAY_AGG` without a `column`, is refused (`400`). The REST 
 { "function": "arrayAgg", "column": "order_no", "alias": "orders", "limit": 50, "orderBy": "received_at" }
 ```
 
+A `having` condition names an aggregation's `alias`. Its value is read as what that aggregate is: a number for `count`,
+`countDistinct`, `sum` and `avg` (written as text or not), a value of the column's type for `min` and `max`. A value
+that is not one, or a condition on an `arrayAgg`, is refused (`400`). With `limit` or `offset`, the total of groups
+counts the groups the conditions keep.
+
 ### Writing rows
 
 Every mutation answers with the same envelope — `success`, `data`, `error`, `errorCode` — so a
@@ -1122,6 +1127,10 @@ A CHECK is judged on the row a change leaves behind, not on the request alone: `
 compares it with the `lo` the row stores, and a change to `lo` is held by the CHECK on `hi`. A CHECK none of whose columns
 the request names is not asked again. An update by filter is refused whole, before any row is touched, when it would break
 the CHECK on any row it matches.
+
+A CHECK compares values as the column's type reads them. A number keeps every digit it was written with, and `=` is
+equality, not closeness; a date or a time is compared as one, whether the request wrote it or the row stores it; text is
+compared as text (ordinally), so `code = '007'` does not hold for `7`. A literal is read in the invariant culture.
 
 ### Auto-Apply Options
 
