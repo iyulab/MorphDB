@@ -1,3 +1,4 @@
+using MorphDB.Core.Models;
 using MorphDB.Npgsql.Infrastructure;
 
 namespace MorphDB.Tests.Unit;
@@ -47,4 +48,50 @@ public class CheckGrammarTests
             .WithMessage("*length(name) > 3*")
             .WithMessage("*Supported CHECK forms*");
     }
+
+    private static readonly (string, MorphDataType)[] Columns =
+    [
+        ("qty", MorphDataType.Integer), ("price", MorphDataType.Decimal), ("done", MorphDataType.Boolean),
+        ("code", MorphDataType.Text), ("email", MorphDataType.Email), ("due", MorphDataType.Date),
+        ("at", MorphDataType.DateTime), ("owner", MorphDataType.Uuid), ("meta", MorphDataType.Json),
+    ];
+
+    [Theory]
+    [InlineData("qty > 0")]
+    [InlineData("qty > '5'")]                     // a quoted number is still a number to a number column
+    [InlineData("price <= 10.50")]
+    [InlineData("done = true")]
+    [InlineData("done != 'false'")]
+    [InlineData("code = '007'")]
+    [InlineData("email MATCHES '^[^@]+@[^@]+$'")]
+    [InlineData("due > '2026-01-01'")]
+    [InlineData("at >= due")]                      // a date and an instant are both moments
+    [InlineData("qty < price")]
+    [InlineData("owner != '00000000-0000-0000-0000-000000000000'")]
+    [InlineData("_created_at > '2026-01-01'")]     // a system column is not typed here
+    [InlineData("qty > 0 AND (code = 'a' OR done = false)")]
+    public void A_check_the_column_types_can_hold_is_accepted(string expression) =>
+        FluentActions.Invoking(() => CheckGrammar.EnsureTypesFit(expression, Columns)).Should().NotThrow();
+
+    [Theory]
+    [InlineData("done = 1", "'done' is boolean and 1 is not a value of that type")]
+    [InlineData("qty > 'abc'", "'qty' is integer and 'abc' is not a value of that type")]
+    [InlineData("qty > true", "'qty' is integer")]
+    [InlineData("code > 0", "(quote it)")]
+    [InlineData("due > 20260101", "'due' is date")]
+    [InlineData("due > 'soon'", "'due' is date")]
+    [InlineData("owner = 'abc'", "'owner' is uuid")]
+    [InlineData("meta > 0", "'meta' is json")]
+    [InlineData("qty = null", "a comparison with null")]
+    [InlineData("due > qty", "'due' is date and 'qty' is integer")]
+    [InlineData("code = qty", "'code' is text and 'qty' is integer")]
+    [InlineData("qty MATCHES '^1'", "MATCHES reads text")]
+    [InlineData("due MATCHES '^2026'", "MATCHES reads text")]
+    [InlineData("code MATCHES '['", "is not a regular expression")]
+    [InlineData("qty > 0 AND done = 1", "'done' is boolean")]
+    public void A_check_with_a_part_that_lets_values_through_unchecked_is_refused(string expression, string says) =>
+        FluentActions.Invoking(() => CheckGrammar.EnsureTypesFit(expression, Columns))
+            .Should().Throw<ArgumentException>()
+            .WithMessage($"*{expression}*lets values through unchecked*")
+            .WithMessage($"*{says}*");
 }

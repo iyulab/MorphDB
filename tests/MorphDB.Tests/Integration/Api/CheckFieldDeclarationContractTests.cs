@@ -93,6 +93,70 @@ public class CheckFieldDeclarationContractTests
             .StatusCode.Should().Be(HttpStatusCode.Created);
     }
 
+    [Theory]
+    [InlineData("boolean", "done = 1")]
+    [InlineData("integer", "done > 'abc'")]
+    [InlineData("text", "done > 0")]
+    [InlineData("integer", "done MATCHES '^1'")]
+    [InlineData("integer", "done = null")]
+    public async Task A_table_whose_check_its_column_type_cannot_hold_is_refused(string type, string check)
+    {
+        var response = await _client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = Name("chk_type"),
+            Columns = [new CreateColumnApiRequest { Name = "done", Type = type, Check = check }],
+        }, Ct);
+
+        await AssertRefusedAsync(response, "lets values through unchecked");
+    }
+
+    [Fact]
+    public async Task A_type_change_that_leaves_a_sibling_check_comparing_what_it_cannot_is_refused_and_one_that_keeps_it_is_not()
+    {
+        var table = Name("chk_retype");
+        (await _client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = table,
+            Columns =
+            [
+                new CreateColumnApiRequest { Name = "low", Type = "integer", Nullable = true },
+                new CreateColumnApiRequest { Name = "high", Type = "integer", Nullable = true, Check = "high >= low" },
+            ],
+        }, Ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        var refused = await PatchTypeAsync(table, "low", "date");
+        await AssertRefusedAsync(refused, "high >= low");
+
+        (await PatchTypeAsync(table, "low", "decimal")).StatusCode.Should().Be(HttpStatusCode.OK, "a decimal is compared with an integer");
+        (await _client.PostAsJsonAsync($"/api/data/{table}", new Dictionary<string, object?> { ["low"] = 9.5, ["high"] = 5 }, Ct))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the check still constrains after the change");
+    }
+
+    [Fact]
+    public async Task A_type_change_that_also_renames_the_column_is_still_read_by_the_checks_that_name_it()
+    {
+        var table = Name("chk_renretype");
+        (await _client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = table,
+            Columns =
+            [
+                new CreateColumnApiRequest { Name = "low", Type = "integer", Nullable = true },
+                new CreateColumnApiRequest { Name = "high", Type = "integer", Nullable = true, Check = "high >= low" },
+            ],
+        }, Ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        await AssertRefusedAsync(await PatchTypeAsync(table, "low", "date", rename: "floor"), "high >= low");
+    }
+
+    private async Task<HttpResponseMessage> PatchTypeAsync(string table, string column, string type, string? rename = null)
+    {
+        var current = await _client.GetFromJsonAsync<JsonElement>($"/api/schema/tables/{table}", Ct);
+        var version = current.GetProperty("version").GetInt32();
+        return await _client.PatchAsJsonAsync($"/api/schema/tables/{table}/columns/{column}",
+            new UpdateColumnApiRequest { Type = type, Name = rename, Version = version }, Ct);
+    }
+
     private static string Name(string prefix) => $"{prefix}_{Guid.NewGuid():N}"[..24];
 
     private static async Task AssertRefusedAsync(HttpResponseMessage response, string field)

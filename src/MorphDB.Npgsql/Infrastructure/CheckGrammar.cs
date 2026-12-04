@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using MorphDB.Core.Models;
+using MorphDB.Npgsql.Pipeline.Validators;
 
 namespace MorphDB.Npgsql.Infrastructure;
 
@@ -48,6 +50,98 @@ public static partial class CheckGrammar
                 + string.Join(", ", unknown.Select(f => $"'{f}'")) + ".");
         }
     }
+
+    /// <summary>
+    /// The declaration gate a CHECK passes wherever it is declared — on a new table, a new column, or a column changed:
+    /// the grammar (<see cref="EnsureSupported"/>), the fields (<see cref="EnsureFieldsExist"/>) and their types
+    /// (<see cref="EnsureTypesFit"/>), read against the columns the table will have.
+    /// </summary>
+    public static void EnsureDeclarable(string expression, IEnumerable<(string Name, MorphDataType Type)> columns)
+    {
+        var list = columns.ToList();
+        EnsureSupported(expression);
+        EnsureFieldsExist(expression, list.Select(c => c.Name));
+        EnsureTypesFit(expression, list);
+    }
+
+    /// <summary>
+    /// Rejects an expression with a part that lets values through unchecked: a literal the column's type
+    /// cannot read (<c>done = 1</c> on a boolean, <c>qty &gt; 'abc'</c> on a number, an unquoted number on text), a
+    /// comparison with <c>null</c>, two columns whose types are not compared as values (a date with an integer), a
+    /// pattern on a column that is not text, or a pattern that is not a regular expression. The evaluator passes a value each of
+    /// these cannot read, so a declaration that holds one would be stored and constrain less than it says. A field the columns do not
+    /// name (a system column) is left to <see cref="EnsureFieldsExist"/>.
+    /// </summary>
+    public static void EnsureTypesFit(string expression, IEnumerable<(string Name, MorphDataType Type)> columns)
+    {
+        var types = new Dictionary<string, MorphDataType>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, type) in columns)
+            types[name] = type;
+
+        var problems = TypeProblems(expression, types).Distinct().ToList();
+        if (problems.Count > 0)
+        {
+            throw new ArgumentException(
+                $"CHECK expression '{expression}' lets values through unchecked: " + string.Join("; ", problems) + ".");
+        }
+    }
+
+    private static IEnumerable<string> TypeProblems(string expression, IReadOnlyDictionary<string, MorphDataType> types)
+    {
+        expression = expression.Trim();
+        while (expression.StartsWith('(') && expression.EndsWith(')') && IsBalanced(expression[1..^1]))
+        {
+            expression = expression[1..^1].Trim();
+        }
+
+        foreach (var op in (string[])["OR", "AND"])
+        {
+            var parts = SplitByLogicalOperator(expression, op);
+            if (parts.Count > 1)
+                return parts.SelectMany(p => TypeProblems(p, types));
+        }
+
+        if (SimplePattern().Match(expression) is { Success: true } simple)
+        {
+            var field = simple.Groups["field"].Value;
+            var value = simple.Groups["value"].Value;
+            if (value.Equals("null", StringComparison.OrdinalIgnoreCase))
+                return [$"a comparison with null says nothing about '{field}' (declare the column not nullable instead)"];
+            return types.TryGetValue(field, out var type) && !CheckOperand.Reads(type, value)
+                ? [$"'{field}' is {Name(type)} and {value} is not a value of that type" + (CheckOperand.IsText(type) ? " (quote it)" : "")]
+                : [];
+        }
+
+        if (CrossFieldPattern().Match(expression) is { Success: true } cross)
+        {
+            var (left, right) = (cross.Groups["field1"].Value, cross.Groups["field2"].Value);
+            return types.TryGetValue(left, out var l) && types.TryGetValue(right, out var r) && !CheckOperand.Compares(l, r)
+                ? [$"'{left}' is {Name(l)} and '{right}' is {Name(r)}, which are not compared as values"]
+                : [];
+        }
+
+        if (MatchesPattern().Match(expression) is { Success: true } matches)
+        {
+            var field = matches.Groups["field"].Value;
+            var problems = new List<string>();
+            if (types.TryGetValue(field, out var type) && !CheckOperand.IsText(type))
+                problems.Add($"'{field}' is {Name(type)} and MATCHES reads text");
+            try
+            {
+                _ = new Regex(matches.Groups["pattern"].Value);
+            }
+            catch (ArgumentException)
+            {
+                problems.Add($"'{matches.Groups["pattern"].Value}' is not a regular expression");
+            }
+
+            return problems;
+        }
+
+        return [];
+    }
+
+    private static string Name(MorphDataType type) => type.ToString().ToLowerInvariant();
 
     /// <summary>The field names a supported expression reads, in order of appearance.</summary>
     public static IReadOnlyList<string> Fields(string expression)

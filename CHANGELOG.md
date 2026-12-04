@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Breaking: a CHECK with a part that lets values through unchecked is refused when it is declared.** A literal the column's type
+  cannot read (`done = 1` on a boolean, `qty > 'abc'` on a number, an unquoted number on a text column), a comparison
+  with `null`, two columns whose types are not compared as values, `MATCHES` on a column that is not text and a pattern
+  that is not a regular expression were accepted and then let through every value they could not read. Creating a table, adding a column
+  and changing one answer `400` naming the part instead, and so does changing a column's type when a CHECK that stays
+  could no longer hold. A CHECK stored by an earlier version is kept as it is. To keep such a declaration's intent,
+  write the literal in the column's type (`done = true`, `code = '7'`), or drop the part. A text column can no longer
+  be compared with an unquoted number: it was compared as a number only for values that read as one, and quoting the
+  number compares text, which orders differently (`'10' < '9'`) — a column that holds numbers is declared as a number.
+
 ## 0.41.0
 
 A CHECK holds the values it should: a decimal beyond a double's precision, a boolean column and a change to one of two

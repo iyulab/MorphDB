@@ -67,6 +67,54 @@ internal sealed record CheckOperand(object Value, MorphDataType? Type, string? W
         };
     }
 
+    /// <summary>
+    /// Whether a literal an expression writes can be read as <paramref name="type"/> reads its values — the declaration
+    /// gate's question. A literal the type cannot read leaves the comparison to the text it came as, which a value of
+    /// that type does not have, so the comparison holds for every value. Text needs quotes: unquoted it is a number or a
+    /// word, and text is compared as text. <c>null</c> is never readable: a comparison with it says nothing.
+    /// </summary>
+    public static bool Reads(MorphDataType type, string literal)
+    {
+        if (literal.Length >= 2 && literal[0] == literal[^1] && literal[0] is '\'' or '"')
+        {
+            var quoted = literal[1..^1];
+            return FamilyOf(type) switch
+            {
+                OperandFamily.Text => true,
+                OperandFamily.None => false,
+                _ => Typed(quoted, type) is not null
+            };
+        }
+
+        return FamilyOf(type) switch
+        {
+            OperandFamily.Number => Number(literal) is not null,
+            OperandFamily.Boolean => bool.TryParse(literal, out _),
+            _ => false
+        };
+    }
+
+    /// <summary>Whether values of the two types are compared as values: both numbers, both moments, both text and so on.</summary>
+    public static bool Compares(MorphDataType left, MorphDataType right) =>
+        FamilyOf(left) is var family && family != OperandFamily.None && family == FamilyOf(right);
+
+    /// <summary>Whether a value of <paramref name="type"/> is text a pattern (<c>MATCHES</c>) can read, stored or written.</summary>
+    public static bool IsText(MorphDataType type) => FamilyOf(type) == OperandFamily.Text;
+
+    private enum OperandFamily { None, Number, Boolean, Moment, Time, Identifier, Text }
+
+    private static OperandFamily FamilyOf(MorphDataType type) => type switch
+    {
+        MorphDataType.Integer or MorphDataType.BigInteger or MorphDataType.Decimal => OperandFamily.Number,
+        MorphDataType.Boolean => OperandFamily.Boolean,
+        MorphDataType.Date or MorphDataType.DateTime or MorphDataType.CreatedTime or MorphDataType.ModifiedTime => OperandFamily.Moment,
+        MorphDataType.Time => OperandFamily.Time,
+        MorphDataType.Uuid or MorphDataType.Relation or MorphDataType.CreatedBy or MorphDataType.ModifiedBy => OperandFamily.Identifier,
+        MorphDataType.Text or MorphDataType.LongText or MorphDataType.Email or MorphDataType.Url or MorphDataType.Phone
+            or MorphDataType.SingleSelect => OperandFamily.Text,
+        _ => OperandFamily.None
+    };
+
     private static int? Compare(object left, object right) => (left, right) switch
     {
         (string a, string b) => string.CompareOrdinal(a, b),

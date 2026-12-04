@@ -274,8 +274,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
         {
             if (definition.CheckExpression is not null)
             {
-                Infrastructure.CheckGrammar.EnsureSupported(definition.CheckExpression);
-                Infrastructure.CheckGrammar.EnsureFieldsExist(definition.CheckExpression, columns.Select(c => c.LogicalName));
+                Infrastructure.CheckGrammar.EnsureDeclarable(definition.CheckExpression, columns.Select(c => (c.LogicalName, c.DataType)));
             }
         }
 
@@ -673,9 +672,9 @@ public sealed class PostgresSchemaManager : ISchemaManager
             // Virtual constraint: declaration gate only, nothing reaches DDL (see CreateTableAsync).
             if (columnDef.CheckExpression is not null)
             {
-                Infrastructure.CheckGrammar.EnsureSupported(columnDef.CheckExpression);
-                Infrastructure.CheckGrammar.EnsureFieldsExist(
-                    columnDef.CheckExpression, table.Columns.Select(c => c.LogicalName).Append(request.LogicalName));
+                Infrastructure.CheckGrammar.EnsureDeclarable(
+                    columnDef.CheckExpression,
+                    table.Columns.Select(c => (c.LogicalName, c.DataType)).Append((request.LogicalName, request.DataType)));
             }
         }
 
@@ -801,13 +800,32 @@ public sealed class PostgresSchemaManager : ISchemaManager
                 ?? throw new TableNotFoundException(column.TableId.ToString());
         }
 
-        // The same declaration gate a new column passes: a blank expression clears the check.
-        if (hasDdlChanges && !string.IsNullOrWhiteSpace(request.CheckExpression))
+        // The same declaration gate a new column passes: a blank expression clears the check. A new type is read by every
+        // CHECK that stays: the column's own, and each other column's that names it — a CHECK the new type cannot hold
+        // would otherwise stay stored and constrain nothing.
+        if (hasDdlChanges)
         {
-            Infrastructure.CheckGrammar.EnsureSupported(request.CheckExpression);
-            Infrastructure.CheckGrammar.EnsureFieldsExist(
-                request.CheckExpression,
-                table!.Columns.Where(c => c.ColumnId != column.ColumnId).Select(c => c.LogicalName).Append(request.LogicalName ?? column.LogicalName));
+            var after = table!.Columns.Where(c => c.ColumnId != column.ColumnId)
+                .Select(c => (c.LogicalName, c.DataType))
+                .Append((request.LogicalName ?? column.LogicalName, request.DataType ?? column.DataType))
+                .ToList();
+
+            if (!string.IsNullOrWhiteSpace(request.CheckExpression))
+                Infrastructure.CheckGrammar.EnsureDeclarable(request.CheckExpression, after);
+
+            if (request.DataType is { } newType && newType != column.DataType)
+            {
+                var kept = table.Columns
+                    .Where(c => c.IsActive && !string.IsNullOrWhiteSpace(c.CheckExpression))
+                    .Where(c => c.ColumnId == column.ColumnId
+                        ? request.CheckExpression is null
+                        : Infrastructure.CheckGrammar.Fields(c.CheckExpression!).Contains(column.LogicalName, StringComparer.OrdinalIgnoreCase));
+                // A stored CHECK still reads the column by the name it was declared with, which a rename in the same
+                // request does not rewrite.
+                var stored = after.Append((column.LogicalName, newType)).ToList();
+                foreach (var carrier in kept)
+                    Infrastructure.CheckGrammar.EnsureTypesFit(carrier.CheckExpression!, stored);
+            }
         }
 
         // Whoever writes a policy reads the table's stored policies under this lock and writes them
