@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.41.0
+
+A CHECK holds the values it should: a decimal beyond a double's precision, a boolean column and a change to one of two
+dates no longer pass a constraint that refuses them, and an aggregation's `having` no longer answers `500` to a value
+written as text or counts the groups it drops. **Breaking:** a CHECK compares values as the column's type reads them, so
+a write that passed before can be refused, and one that was refused can pass — see Changed. Stored rows are not
+re-examined. Nothing changes for the deployment; a `0.40.x` client works against a `0.41.x` server.
 
 ### Changed
 
