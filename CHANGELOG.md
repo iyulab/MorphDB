@@ -30,6 +30,12 @@
   the column that carries it, as a delete under a row policy that reads the column is; change or clear the CHECK
   first. A column's own CHECK still goes with the column. A CHECK already left reading a deleted column is not
   repaired: change or clear it.
+- Renaming or deleting a column a webhook `filter` names (`{"status": "open"}`) left the filter naming a column the
+  table no longer has under that name, so the webhook was never delivered again, with no error. A rename now rewrites
+  the key in every filter of the table that names the column, a paused webhook's too; a rename to a name the filter
+  already has as another key, and a delete of a column a filter names, are refused with the new code
+  `400 COLUMN_USED_BY_WEBHOOK`, naming the webhook. A filter already left naming a renamed or deleted column is not
+  repaired: change it.
 
 ## 0.41.0
 

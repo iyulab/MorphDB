@@ -985,7 +985,10 @@ Read it back later and it is gone — only the id and role are recorded, the sam
 syntax and no nesting; registering a `filter` whose value is an object or array is rejected with
 `400 INVALID_WEBHOOK_FILTER`. A `filter` never matches a `delete` event — a delete carries no row
 data to compare against, so a webhook that needs to see deletions must subscribe without a filter
-on that event.
+on that event. A key names a column by its logical name, exactly: **Since 0.42.0** renaming a column rewrites the key
+in every filter of the table that names it, a paused webhook's too, and a rename to a name such a filter
+already has as another key is refused with `400 COLUMN_USED_BY_WEBHOOK`. Deleting a column a filter
+names is refused the same way, naming the webhook — change its filter or delete it first.
 
 `events` accepts `insert`, `update`, and `delete`; a webhook subscribes to one or more of them.
 
@@ -2042,6 +2045,7 @@ both.
 | 400 | `TABLE_HAS_DEPENDENTS` | Deleting a table another table still references — delete those relations first |
 | 400 | `COLUMN_USED_BY_POLICY` | Deleting or retyping a column a row-level security policy reads, or renaming or adding a column under a name a policy already uses for something else — change or delete the policy first |
 | 400 | `COLUMN_USED_BY_CHECK` | Deleting a column another column's CHECK reads, or renaming a column a CHECK reads to a name the CHECK grammar cannot read as a field (one with a space, `null`, a number, a keyword) — the answer names the CHECK and its column; change or clear the CHECK first, or choose another name |
+| 400 | `COLUMN_USED_BY_WEBHOOK` | Deleting a column a webhook `filter` names, or renaming such a column to a name the filter already has as another key — the answer names the webhook; change its filter or delete it first |
 | 400 | `EMPTY_BATCH` | A batch request with no operations |
 | 400 | `EMPTY_DATA` | A batch write with no rows |
 | 400 | `EMPTY_TRANSACTION` | A transaction with no operations |
