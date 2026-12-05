@@ -73,8 +73,12 @@ public interface ISchemaManager
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Soft-deletes a column.
+    /// Soft-deletes a column, and its own CHECK with it.
     /// </summary>
+    /// <exception cref="Exceptions.SchemaException">
+    /// <c>COLUMN_USED_BY_CHECK</c>: another column's CHECK reads the column. <c>COLUMN_USED_BY_POLICY</c>: a row-level
+    /// security policy reads it.
+    /// </exception>
     Task DeleteColumnAsync(
         Guid columnId,
         CancellationToken cancellationToken = default);

@@ -1131,15 +1131,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
         bool ownCheckReplaced,
         CancellationToken cancellationToken)
     {
-        var carriers = await connection.QueryAsync<(Guid ColumnId, string LogicalName, string Expression)>(new CommandDefinition(
-            """
-            SELECT column_id, logical_name, check_expr
-            FROM morphdb._morph_columns
-            WHERE table_id = @TableId AND is_active = true AND btrim(coalesce(check_expr, '')) <> ''
-            """,
-            new { table.TableId },
-            transaction,
-            cancellationToken: cancellationToken));
+        var carriers = await ReadChecksAsync(connection, transaction, table, cancellationToken);
 
         var rewritten = new List<(Guid ColumnId, string Expression)>();
         foreach (var carrier in carriers)
@@ -1161,6 +1153,52 @@ public sealed class PostgresSchemaManager : ISchemaManager
         }
 
         return rewritten;
+    }
+
+    /// <summary>
+    /// Every CHECK of the table's columns, each with the column that carries it, read on the transaction given. Read after
+    /// the table's DDL lock is taken, so no CHECK can change before the caller has committed.
+    /// </summary>
+    private static async Task<IEnumerable<(Guid ColumnId, string LogicalName, string Expression)>> ReadChecksAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        TableMetadata table,
+        CancellationToken cancellationToken) =>
+        await connection.QueryAsync<(Guid ColumnId, string LogicalName, string Expression)>(new CommandDefinition(
+            """
+            SELECT column_id, logical_name, check_expr
+            FROM morphdb._morph_columns
+            WHERE table_id = @TableId AND is_active = true AND btrim(coalesce(check_expr, '')) <> ''
+            """,
+            new { table.TableId },
+            transaction,
+            cancellationToken: cancellationToken));
+
+    /// <summary>
+    /// Refuses to delete <paramref name="column"/> while a CHECK of another column reads it: the evaluator skips a
+    /// comparison whose field has no value, so that CHECK would be left constraining nothing. The column's own CHECK goes
+    /// with it.
+    /// </summary>
+    /// <exception cref="SchemaException"><c>COLUMN_USED_BY_CHECK</c>, naming each CHECK and the column that carries it.</exception>
+    private static async Task EnsureNoCheckReadsAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        TableMetadata table,
+        ColumnMetadata column,
+        CancellationToken cancellationToken)
+    {
+        var readers = (await ReadChecksAsync(connection, transaction, table, cancellationToken))
+            .Where(c => c.ColumnId != column.ColumnId
+                && Infrastructure.CheckGrammar.Fields(c.Expression).Contains(column.LogicalName, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        if (readers.Count == 0)
+            return;
+
+        throw new SchemaException(
+            "COLUMN_USED_BY_CHECK",
+            $"Column '{column.LogicalName}' of table '{table.LogicalName}' cannot be deleted: "
+            + string.Join("; ", readers.Select(r => $"the CHECK '{r.Expression}' of column '{r.LogicalName}' reads it"))
+            + (readers.Count == 1 ? ". Change or clear that CHECK first." : ". Change or clear those CHECKs first."));
     }
 
     public async Task DeleteColumnAsync(
@@ -1187,6 +1225,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
             // whose deletion cannot be written down is still there.
             await InUnitAsync(async (connection, transaction) =>
             {
+                await EnsureNoCheckReadsAsync(connection, transaction, table, column, cancellationToken);
+
                 var dropColumnSql = DdlBuilder.BuildDropColumn(table.PhysicalName, column.PhysicalName);
                 await connection.ExecuteAsync(new CommandDefinition(dropColumnSql, transaction: transaction, cancellationToken: cancellationToken));
 

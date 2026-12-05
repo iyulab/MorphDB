@@ -25,6 +25,11 @@
 - Changing a column's type without giving `check` deleted the column's own CHECK, so `qty > 0` let `-1` through
   after `qty` became a decimal — also when the same change renamed the column. A change now keeps the CHECK unless it
   gives `check`; a blank `check` still clears it. A CHECK already deleted this way is not restored: declare it again.
+- Deleting a column another column's CHECK reads (`low` under `high >= low`) left that CHECK reading a field no row
+  has, so it let every value through. The delete is now refused with `400 COLUMN_USED_BY_CHECK`, naming the CHECK and
+  the column that carries it, as a delete under a row policy that reads the column is; change or clear the CHECK
+  first. A column's own CHECK still goes with the column. A CHECK already left reading a deleted column is not
+  repaired: change or clear it.
 
 ## 0.41.0
 
