@@ -459,7 +459,8 @@ public sealed class MetadataRepository : IMetadataRepository
             IsNullable = isNullable,
             IsUnique = isUnique,
             CheckExpression = checkExpression,
-            CheckExpressionProvided = checkExpression is not null || dataType is not null
+            // A change that does not give a CHECK keeps the one the column has, whatever else it changes.
+            CheckExpressionProvided = checkExpression is not null
         }, transaction);
         InvalidateUnlessIn(transaction);
     }

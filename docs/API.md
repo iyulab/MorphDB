@@ -1279,7 +1279,7 @@ All fields except `version` are optional. Only provided fields are changed.
 | `type` | New data type (safe type widening only: integer→biginteger→decimal, *→text) |
 | `nullable` | Whether the column allows null |
 | `unique` | Whether the column has a unique constraint (physical DDL) |
-| `check` | Check expression (virtual constraint) — see [Expression fields](#expression-fields) |
+| `check` | Check expression (virtual constraint) — see [Expression fields](#expression-fields). A blank `check` (`""` or spaces) clears the column's CHECK; a change without `check` keeps it — **Since 0.42.0** including one that changes `type` |
 | `default` | Default value — see [Expression fields](#expression-fields) |
 | `version` | Expected schema version for optimistic concurrency |
 

@@ -22,6 +22,9 @@
   CHECK cannot read as a field (one with a space, `null`, a number, a keyword) is refused with
   `400 COLUMN_USED_BY_CHECK` while a CHECK reads the column. A CHECK already left reading a renamed column's old name is
   not repaired: declare it again.
+- Changing a column's type without giving `check` deleted the column's own CHECK, so `qty > 0` let `-1` through
+  after `qty` became a decimal — also when the same change renamed the column. A change now keeps the CHECK unless it
+  gives `check`; a blank `check` still clears it. A CHECK already deleted this way is not restored: declare it again.
 
 ## 0.41.0
 
