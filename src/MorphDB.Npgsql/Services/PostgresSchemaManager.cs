@@ -820,8 +820,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
                     .Where(c => c.ColumnId == column.ColumnId
                         ? request.CheckExpression is null
                         : Infrastructure.CheckGrammar.Fields(c.CheckExpression!).Contains(column.LogicalName, StringComparer.OrdinalIgnoreCase));
-                // A stored CHECK still reads the column by the name it was declared with, which a rename in the same
-                // request does not rewrite.
+                // A stored CHECK is read as it stands, by the name it was declared with: a rename in the same request
+                // rewrites it only once this gate has passed.
                 var stored = after.Append((column.LogicalName, newType)).ToList();
                 foreach (var carrier in kept)
                     Infrastructure.CheckGrammar.EnsureTypesFit(carrier.CheckExpression!, stored);
@@ -844,12 +844,14 @@ public sealed class PostgresSchemaManager : ISchemaManager
             await InUnitAsync(async (connection, transaction) =>
             {
                 // Update simple metadata (logical name, default value). The physical column keeps its name
-                // here, so a new logical name is a change to metadata alone — and to every policy that
-                // names the column.
+                // here, so a new logical name is a change to metadata alone — and to every policy and CHECK
+                // that names the column. A CHECK the request gives the column replaces its own, so that one
+                // is not rewritten.
                 if (renamesLogically)
                 {
-                    await RenameColumnWithPoliciesAsync(
-                        connection, transaction, table!, column, request.LogicalName!, newPhysicalName: null, request.DefaultValue, cancellationToken);
+                    await RenameColumnWithReadersAsync(
+                        connection, transaction, table!, column, request.LogicalName!, newPhysicalName: null, request.DefaultValue,
+                        ownCheckReplaced: request.CheckExpression is not null, cancellationToken);
                 }
                 else
                 {
@@ -1030,8 +1032,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
         // The rename, the version and the log entry are one change.
         await InUnitAsync(async (connection, transaction) =>
         {
-            await RenameColumnWithPoliciesAsync(
-                connection, transaction, table, column, request.NewLogicalName, newPhysicalName, defaultValue: null, cancellationToken);
+            await RenameColumnWithReadersAsync(
+                connection, transaction, table, column, request.NewLogicalName, newPhysicalName, defaultValue: null, ownCheckReplaced: false, cancellationToken);
 
             await _repository.IncrementVersionAsync(column.TableId, transaction, cancellationToken);
 
@@ -1060,11 +1062,17 @@ public sealed class PostgresSchemaManager : ISchemaManager
     /// <summary>
     /// Gives a column its new logical name — and, when <paramref name="newPhysicalName"/> is given,
     /// renames the physical column to it — and follows the change in every row-level security
-    /// policy of the table, on the transaction given. A policy is written in logical column names, so a
-    /// rename that left it behind would leave a policy nothing can translate any more. The caller holds
-    /// the table's policy lock (<see cref="NativePolicyProjector.LockAsync"/>) until it has committed.
+    /// policy and every CHECK of the table that reads the column, on the transaction given. Both are
+    /// written in logical column names: a rename that left a policy behind would leave one nothing can
+    /// translate any more, and one that left a CHECK behind would leave a constraint reading a field no
+    /// row has, which the evaluator skips. The caller holds the table's DDL lock and its policy lock
+    /// (<see cref="NativePolicyProjector.LockAsync"/>) until it has committed. With <c>ownCheckReplaced</c> the change
+    /// gives the column a CHECK of its own, so the one it has is not rewritten.
     /// </summary>
-    private static async Task RenameColumnWithPoliciesAsync(
+    /// <exception cref="SchemaException">
+    /// <c>COLUMN_USED_BY_CHECK</c>: a CHECK reads the column and cannot read the new name as a field.
+    /// </exception>
+    private static async Task RenameColumnWithReadersAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         TableMetadata table,
@@ -1072,8 +1080,12 @@ public sealed class PostgresSchemaManager : ISchemaManager
         string newLogicalName,
         string? newPhysicalName,
         string? defaultValue,
+        bool ownCheckReplaced,
         CancellationToken cancellationToken)
     {
+        var checks = await RenameColumnInChecksAsync(
+            connection, transaction, table, column, newLogicalName, ownCheckReplaced, cancellationToken);
+
         if (newPhysicalName is not null)
         {
             var renameSql = DdlBuilder.BuildRenameColumn(table.PhysicalName, column.PhysicalName, newPhysicalName);
@@ -1094,6 +1106,61 @@ public sealed class PostgresSchemaManager : ISchemaManager
 
         await NativePolicyProjector.RenameColumnInStoredAsync(
             connection, transaction, table, column.LogicalName, newLogicalName, cancellationToken);
+
+        foreach (var (columnId, expression) in checks)
+        {
+            await connection.ExecuteAsync(new CommandDefinition(
+                "UPDATE morphdb._morph_columns SET check_expr = @Expression WHERE column_id = @ColumnId",
+                new { ColumnId = columnId, Expression = expression },
+                transaction,
+                cancellationToken: cancellationToken));
+        }
+    }
+
+    /// <summary>
+    /// Every CHECK of the table that reads <paramref name="column"/>, rewritten to read it as <paramref name="newLogicalName"/>
+    /// (<see cref="Infrastructure.CheckGrammar.TryRenameField"/>) — the column that carries it and its new text. Read on the
+    /// transaction of the rename, before anything is written, so a refusal changes nothing.
+    /// </summary>
+    private static async Task<List<(Guid ColumnId, string Expression)>> RenameColumnInChecksAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        TableMetadata table,
+        ColumnMetadata column,
+        string newLogicalName,
+        bool ownCheckReplaced,
+        CancellationToken cancellationToken)
+    {
+        var carriers = await connection.QueryAsync<(Guid ColumnId, string LogicalName, string Expression)>(new CommandDefinition(
+            """
+            SELECT column_id, logical_name, check_expr
+            FROM morphdb._morph_columns
+            WHERE table_id = @TableId AND is_active = true AND btrim(coalesce(check_expr, '')) <> ''
+            """,
+            new { table.TableId },
+            transaction,
+            cancellationToken: cancellationToken));
+
+        var rewritten = new List<(Guid ColumnId, string Expression)>();
+        foreach (var carrier in carriers)
+        {
+            if (ownCheckReplaced && carrier.ColumnId == column.ColumnId)
+                continue;
+
+            if (!Infrastructure.CheckGrammar.TryRenameField(carrier.Expression, column.LogicalName, newLogicalName, out var expression))
+            {
+                throw new SchemaException(
+                    "COLUMN_USED_BY_CHECK",
+                    $"Column '{column.LogicalName}' of table '{table.LogicalName}' cannot be renamed to '{newLogicalName}': "
+                    + $"the CHECK '{carrier.Expression}' of column '{carrier.LogicalName}' reads it, and cannot read '{newLogicalName}' as a field. "
+                    + "Give it a name a CHECK reads as a field (letters, digits and underscores, not a literal or a keyword), or change the CHECK first.");
+            }
+
+            if (expression != carrier.Expression)
+                rewritten.Add((carrier.ColumnId, expression));
+        }
+
+        return rewritten;
     }
 
     public async Task DeleteColumnAsync(

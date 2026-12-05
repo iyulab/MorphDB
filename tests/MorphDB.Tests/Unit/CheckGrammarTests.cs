@@ -94,4 +94,28 @@ public class CheckGrammarTests
             .Should().Throw<ArgumentException>()
             .WithMessage($"*{expression}*lets values through unchecked*")
             .WithMessage($"*{says}*");
+
+    [Theory]
+    [InlineData("qty > 0", "qty", "amount", "amount > 0")]
+    [InlineData("high >= low", "low", "floor", "high >= floor")]
+    [InlineData("QTY > 0 AND qty < 10", "qty", "amount", "amount > 0 AND amount < 10")]     // a field is looked up in any case
+    [InlineData("status != 'status'", "status", "state", "state != 'status'")]             // a quoted literal is a value
+    [InlineData("code MATCHES '^code'", "code", "sku", "sku MATCHES '^code'")]              // and so is a pattern
+    [InlineData("( lo < 5 )  OR (hi>lo)", "lo", "floor", "( floor < 5 )  OR (hi>floor)")]  // nothing else moves
+    [InlineData("status = 'a AND lo > 0'", "lo", "floor", "status = 'a AND lo > 0'")]
+    [InlineData("qty > 0", "price", "cost", "qty > 0")]                                    // a check that does not read it is as it was
+    public void A_rename_rewrites_the_fields_a_check_reads_and_nothing_else(string expression, string from, string to, string expected)
+    {
+        CheckGrammar.TryRenameField(expression, from, to, out var renamed).Should().BeTrue();
+        renamed.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("high >= low", "low mark")]   // a space is no part of a field
+    [InlineData("high >= low", "null")]       // these would be read as literals
+    [InlineData("high >= low", "true")]
+    [InlineData("high >= low", "5")]
+    [InlineData("high = low AND high > 0", "and")]   // a keyword would split the expression elsewhere
+    public void A_name_a_check_cannot_read_as_a_field_is_not_written_into_it(string expression, string to) =>
+        CheckGrammar.TryRenameField(expression, "low", to, out _).Should().BeFalse();
 }

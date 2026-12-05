@@ -144,37 +144,66 @@ public static partial class CheckGrammar
     private static string Name(MorphDataType type) => type.ToString().ToLowerInvariant();
 
     /// <summary>The field names a supported expression reads, in order of appearance.</summary>
-    public static IReadOnlyList<string> Fields(string expression)
+    public static IReadOnlyList<string> Fields(string expression) =>
+        [.. FieldSpans(expression, 0).Select(span => expression.Substring(span.Start, span.Length))];
+
+    /// <summary>
+    /// <paramref name="expression"/> with every field it reads as <paramref name="from"/> — in any case, as a field is looked
+    /// up — read as <paramref name="to"/> instead. Only the fields change: a quoted literal or a pattern that reads the same is
+    /// a value and is left as it is, and so is every other character. False when <paramref name="to"/> cannot be written as a
+    /// field: a name with a character a field does not take, or one the grammar would read as something else (<c>null</c>, a
+    /// number, a keyword) — the expression would then read other fields than it did, or none.
+    /// </summary>
+    public static bool TryRenameField(string expression, string from, string to, out string renamed)
     {
-        expression = expression.Trim();
+        renamed = expression;
+        var spans = FieldSpans(expression, 0)
+            .Where(span => expression.AsSpan(span.Start, span.Length).Equals(from, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (spans.Count == 0)
+            return true;
+
+        var builder = new System.Text.StringBuilder(expression);
+        foreach (var (start, length) in spans.OrderByDescending(span => span.Start))
+            builder.Remove(start, length).Insert(start, to);
+        renamed = builder.ToString();
+
+        var expected = Fields(expression).Select(f => f.Equals(from, StringComparison.OrdinalIgnoreCase) ? to : f);
+        return IsSupported(renamed) == IsSupported(expression) && Fields(renamed).SequenceEqual(expected, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Where each field a supported expression reads stands in it, in order of appearance: the descent
+    /// <see cref="IsSupported"/> makes, keeping the place in <paramref name="expression"/> of each part it reads.
+    /// </summary>
+    /// <param name="expression">The expression, or one part of it.</param>
+    /// <param name="offset">Where <paramref name="expression"/> starts in the whole one.</param>
+    private static IEnumerable<(int Start, int Length)> FieldSpans(string expression, int offset)
+    {
+        (expression, offset) = Trimmed(expression, offset);
         while (expression.StartsWith('(') && expression.EndsWith(')') && IsBalanced(expression[1..^1]))
         {
-            expression = expression[1..^1].Trim();
+            (expression, offset) = Trimmed(expression[1..^1], offset + 1);
         }
 
-        var orParts = SplitByLogicalOperator(expression, "OR");
-        if (orParts.Count > 1)
+        foreach (var op in (string[])["OR", "AND"])
         {
-            return [.. orParts.SelectMany(Fields)];
+            var parts = SplitSpans(expression, op);
+            if (parts.Count > 1)
+                return parts.SelectMany(p => FieldSpans(expression.Substring(p.Start, p.Length), offset + p.Start));
         }
 
-        var andParts = SplitByLogicalOperator(expression, "AND");
-        if (andParts.Count > 1)
-        {
-            return [.. andParts.SelectMany(Fields)];
-        }
+        Group[] fields = SimplePattern().Match(expression) is { Success: true } simple ? [simple.Groups["field"]]
+            : CrossFieldPattern().Match(expression) is { Success: true } cross ? [cross.Groups["field1"], cross.Groups["field2"]]
+            : MatchesPattern().Match(expression) is { Success: true } matches ? [matches.Groups["field"]]
+            : [];
+        return fields.Select(field => (offset + field.Index, field.Length));
+    }
 
-        if (SimplePattern().Match(expression) is { Success: true } simple)
-        {
-            return [simple.Groups["field"].Value];
-        }
-
-        if (CrossFieldPattern().Match(expression) is { Success: true } cross)
-        {
-            return [cross.Groups["field1"].Value, cross.Groups["field2"].Value];
-        }
-
-        return MatchesPattern().Match(expression) is { Success: true } matches ? [matches.Groups["field"].Value] : [];
+    private static (string Text, int Offset) Trimmed(string text, int offset)
+    {
+        var start = text.TrimStart();
+        return (start.TrimEnd(), offset + text.Length - start.Length);
     }
 
     public static bool IsSupported(string expression)
@@ -208,9 +237,13 @@ public static partial class CheckGrammar
     }
 
     /// <summary>Splits by a logical operator at depth zero, respecting parentheses.</summary>
-    public static List<string> SplitByLogicalOperator(string expression, string op)
+    public static List<string> SplitByLogicalOperator(string expression, string op) =>
+        [.. SplitSpans(expression, op).Select(span => expression.Substring(span.Start, span.Length).Trim())];
+
+    /// <summary>The parts <see cref="SplitByLogicalOperator"/> splits into, as where each stands in <paramref name="expression"/>, untrimmed.</summary>
+    private static List<(int Start, int Length)> SplitSpans(string expression, string op)
     {
-        var result = new List<string>();
+        var result = new List<(int Start, int Length)>();
         var depth = 0;
         var lastSplit = 0;
         var opPattern = $" {op} ";
@@ -230,7 +263,7 @@ public static partial class CheckGrammar
                 && i + opPattern.Length <= expression.Length
                 && expression.Substring(i, opPattern.Length).Equals(opPattern, StringComparison.OrdinalIgnoreCase))
             {
-                result.Add(expression[lastSplit..i].Trim());
+                result.Add((lastSplit, i - lastSplit));
                 i += opPattern.Length;
                 lastSplit = i;
                 continue;
@@ -239,7 +272,7 @@ public static partial class CheckGrammar
             i++;
         }
 
-        result.Add(expression[lastSplit..].Trim());
+        result.Add((lastSplit, expression.Length - lastSplit));
         return result;
     }
 

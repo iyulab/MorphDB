@@ -14,6 +14,15 @@
   be compared with an unquoted number: it was compared as a number only for values that read as one, and quoting the
   number compares text, which orders differently (`'10' < '9'`) — a column that holds numbers is declared as a number.
 
+### Fixed
+
+- Renaming a column left every CHECK that reads it — its own (`qty > 0`) and another column's (`high >= low`) — reading
+  the old name, a field no row has, so the CHECK let every value through. A rename now rewrites those CHECKs to the new
+  name in the same change; a quoted literal or a pattern that reads like the old name is left as it is. A new name a
+  CHECK cannot read as a field (one with a space, `null`, a number, a keyword) is refused with
+  `400 COLUMN_USED_BY_CHECK` while a CHECK reads the column. A CHECK already left reading a renamed column's old name is
+  not repaired: declare it again.
+
 ## 0.41.0
 
 A CHECK holds the values it should: a decimal beyond a double's precision, a boolean column and a change to one of two
