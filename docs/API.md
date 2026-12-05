@@ -2052,9 +2052,9 @@ both.
 | 400 | `DATA_EXCEPTION` | A value the database computes for the request raised a data error — a formula column or a view expression dividing by zero for some row, a number out of range. A read that meets such a row fails as a whole; the answer names the kind of error, not the database's text |
 | 400 | `TABLE_HAS_DEPENDENTS` | Deleting a table another table still references — delete those relations first |
 | 400 | `COLUMN_USED_BY_POLICY` | Deleting or retyping a column a row-level security policy reads, or renaming or adding a column under a name a policy already uses for something else — change or delete the policy first |
-| 400 | `COLUMN_USED_BY_CHECK` | Deleting a column another column's CHECK reads, or renaming a column a CHECK reads to a name the CHECK grammar cannot read as a field (one with a space, `null`, a number, a keyword) — the answer names the CHECK and its column; change or clear the CHECK first, or choose another name |
-| 400 | `COLUMN_USED_BY_WEBHOOK` | Deleting a column a webhook `filter` names, or renaming such a column to a name the filter already has as another key — the answer names the webhook; change its filter or delete it first |
-| 400 | `COLUMN_USED_BY_FORMULA` | Deleting a column a formula column of the table names — the answer names the formula column and its formula; change or delete it first |
+| 400 | `COLUMN_USED_BY_CHECK` | **Since 0.42.0** Deleting a column another column's CHECK reads, or renaming a column a CHECK reads to a name the CHECK grammar cannot read as a field (one with a space, `null`, a number, a keyword) — the answer names the CHECK and its column; change or clear the CHECK first, or choose another name |
+| 400 | `COLUMN_USED_BY_WEBHOOK` | **Since 0.42.0** Deleting a column a webhook `filter` names, or renaming such a column to a name the filter already has as another key — the answer names the webhook; change its filter or delete it first |
+| 400 | `COLUMN_USED_BY_FORMULA` | **Since 0.42.0** Deleting a column a formula column of the table names — the answer names the formula column and its formula; change or delete it first |
 | 400 | `EMPTY_BATCH` | A batch request with no operations |
 | 400 | `EMPTY_DATA` | A batch write with no rows |
 | 400 | `EMPTY_TRANSACTION` | A transaction with no operations |
