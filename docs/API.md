@@ -1436,6 +1436,14 @@ reason — and a table declared with such a formula is not created at all.
 A formula is evaluated per row, so it does not aggregate; to total or count related rows, declare a
 `rollup` column.
 
+**A formula follows the columns it names.** A reference names a column by its logical name, exactly,
+and every read of a table computes every formula column of it. **Since 0.42.0** renaming a column rewrites every
+formula of the table that names it, in the same step — the reference only: a string literal that reads
+the same is left alone, and a bare name the formula could not read as a column (one with a space, a
+keyword) is written in braces. Deleting a column a formula names is refused with
+`400 COLUMN_USED_BY_FORMULA`, naming the formula column and its formula — change or delete that column
+first. A formula column itself can be deleted.
+
 ---
 
 ## Attachment Type
@@ -2046,6 +2054,7 @@ both.
 | 400 | `COLUMN_USED_BY_POLICY` | Deleting or retyping a column a row-level security policy reads, or renaming or adding a column under a name a policy already uses for something else — change or delete the policy first |
 | 400 | `COLUMN_USED_BY_CHECK` | Deleting a column another column's CHECK reads, or renaming a column a CHECK reads to a name the CHECK grammar cannot read as a field (one with a space, `null`, a number, a keyword) — the answer names the CHECK and its column; change or clear the CHECK first, or choose another name |
 | 400 | `COLUMN_USED_BY_WEBHOOK` | Deleting a column a webhook `filter` names, or renaming such a column to a name the filter already has as another key — the answer names the webhook; change its filter or delete it first |
+| 400 | `COLUMN_USED_BY_FORMULA` | Deleting a column a formula column of the table names — the answer names the formula column and its formula; change or delete it first |
 | 400 | `EMPTY_BATCH` | A batch request with no operations |
 | 400 | `EMPTY_DATA` | A batch write with no rows |
 | 400 | `EMPTY_TRANSACTION` | A transaction with no operations |

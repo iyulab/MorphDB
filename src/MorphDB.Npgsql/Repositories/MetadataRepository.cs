@@ -1037,10 +1037,10 @@ public sealed class MetadataRepository : IMetadataRepository
         WriteIndented = false
     };
 
-    private static string? SerializeConfig<T>(T? config) where T : class
+    internal static string? SerializeConfig<T>(T? config) where T : class
         => config is null ? null : JsonSerializer.Serialize(config, s_jsonOptions);
 
-    private static T? DeserializeConfig<T>(string? json) where T : class
+    internal static T? DeserializeConfig<T>(string? json) where T : class
         => string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize<T>(json, s_jsonOptions);
 
     #endregion

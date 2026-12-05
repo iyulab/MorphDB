@@ -1062,17 +1062,19 @@ public sealed class PostgresSchemaManager : ISchemaManager
     /// <summary>
     /// Gives a column its new logical name — and, when <paramref name="newPhysicalName"/> is given,
     /// renames the physical column to it — and follows the change in every row-level security
-    /// policy, every CHECK and every webhook filter of the table that reads the column, on the transaction
-    /// given. All are written in logical column names: a rename that left a policy behind would leave one
-    /// nothing can translate any more, one that left a CHECK behind would leave a constraint reading a field
-    /// no row has, which the evaluator skips, and one that left a filter behind would leave a webhook no row
-    /// matches (<see cref="WebhookFilterColumns"/>). The caller holds the table's DDL lock and its policy lock
+    /// policy, every CHECK, every formula and every webhook filter of the table that reads the column, on the
+    /// transaction given. All are written in logical column names: a rename that left a policy behind would
+    /// leave one nothing can translate any more, one that left a CHECK behind would leave a constraint reading
+    /// a field no row has, which the evaluator skips, one that left a formula behind would leave every read of
+    /// the table refused (<see cref="FormulaColumns"/>), and one that left a filter behind would leave a webhook
+    /// no row matches (<see cref="WebhookFilterColumns"/>). The caller holds the table's DDL lock and its policy lock
     /// (<see cref="NativePolicyProjector.LockAsync"/>) until it has committed. With <c>ownCheckReplaced</c> the change
     /// gives the column a CHECK of its own, so the one it has is not rewritten.
     /// </summary>
     /// <exception cref="SchemaException">
     /// <c>COLUMN_USED_BY_CHECK</c>: a CHECK reads the column and cannot read the new name as a field.
     /// <c>COLUMN_USED_BY_WEBHOOK</c>: a webhook filter names the column and already names the new name.
+    /// <c>COLUMN_USED_BY_FORMULA</c>: a formula names the column and cannot be written to name the new name.
     /// </exception>
     private static async Task RenameColumnWithReadersAsync(
         NpgsqlConnection connection,
@@ -1088,6 +1090,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
         var checks = await RenameColumnInChecksAsync(
             connection, transaction, table, column, newLogicalName, ownCheckReplaced, cancellationToken);
         var filters = await WebhookFilterColumns.PlanRenameAsync(
+            connection, transaction, table, column.LogicalName, newLogicalName, cancellationToken);
+        var formulas = await FormulaColumns.PlanRenameAsync(
             connection, transaction, table, column.LogicalName, newLogicalName, cancellationToken);
 
         if (newPhysicalName is not null)
@@ -1121,6 +1125,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
         }
 
         await WebhookFilterColumns.WriteAsync(connection, transaction, filters, cancellationToken);
+        await FormulaColumns.WriteAsync(connection, transaction, formulas, cancellationToken);
     }
 
     /// <summary>
@@ -1233,6 +1238,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
             {
                 await EnsureNoCheckReadsAsync(connection, transaction, table, column, cancellationToken);
                 await WebhookFilterColumns.EnsureNoneNamesAsync(connection, transaction, table, column.LogicalName, cancellationToken);
+                await FormulaColumns.EnsureNoneNamesAsync(connection, transaction, table, column, cancellationToken);
 
                 var dropColumnSql = DdlBuilder.BuildDropColumn(table.PhysicalName, column.PhysicalName);
                 await connection.ExecuteAsync(new CommandDefinition(dropColumnSql, transaction: transaction, cancellationToken: cancellationToken));

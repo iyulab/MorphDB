@@ -36,6 +36,12 @@
   already has as another key, and a delete of a column a filter names, are refused with the new code
   `400 COLUMN_USED_BY_WEBHOOK`, naming the webhook. A filter already left naming a renamed or deleted column is not
   repaired: change it.
+- Renaming or deleting a column a formula names (`{price} * quantity`) left the formula naming a column the table no
+  longer has under that name, and every read of the table — list, single record, aggregate, a webhook delivery's
+  row — was refused with `400 INVALID_EXPRESSION`. A rename now rewrites the reference in every formula of the table
+  that names the column (a string literal that reads like it is left alone; a new name that cannot be written bare is
+  written in braces). Deleting a column a formula names is refused with the new code `400 COLUMN_USED_BY_FORMULA`,
+  naming the formula column. A formula already left naming a renamed or deleted column is not repaired: change it.
 
 ## 0.41.0
 

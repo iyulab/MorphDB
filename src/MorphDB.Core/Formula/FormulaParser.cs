@@ -49,6 +49,7 @@ public sealed partial class FormulaParser
     private int _position;
     private readonly List<string> _errors = [];
     private readonly List<string> _columnReferences = [];
+    private readonly List<(int Start, int Length, string Name, bool Braced)> _referenceSpans = [];
     private readonly List<string> _functionCalls = [];
     private bool _isVolatile;
 
@@ -66,6 +67,7 @@ public sealed partial class FormulaParser
         _position = 0;
         _errors.Clear();
         _columnReferences.Clear();
+        _referenceSpans.Clear();
         _functionCalls.Clear();
         _isVolatile = false;
 
@@ -94,6 +96,61 @@ public sealed partial class FormulaParser
             return FormulaParseResult.Failure($"Parse error: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// <paramref name="formula"/> with every column reference that names <paramref name="from"/> — exactly, as a formula
+    /// is resolved — naming <paramref name="to"/> instead. Only the references change: a string literal that reads the
+    /// same is a value and is left as it is, and so is every other character. A reference keeps its form (<c>{name}</c>
+    /// or a bare name) where the new name can be written so, and is written in braces where it cannot. A formula that
+    /// does not parse is returned as it is. False when the rewritten formula would not read the same references with
+    /// only the name changed.
+    /// </summary>
+    public static bool TryRenameColumn(string formula, string from, string to, out string renamed)
+    {
+        renamed = formula;
+        var parser = new FormulaParser();
+        if (!parser.Parse(formula).IsSuccess)
+            return true;
+
+        // The parser reads the formula without its leading whitespace; a span is a position in what it read.
+        var offset = formula.Length - formula.TrimStart().Length;
+        var spans = parser._referenceSpans.ToList();
+        var expected = spans.Select(r => r.Name == from ? to : r.Name).ToList();
+        if (!spans.Any(r => r.Name == from))
+            return true;
+
+        var builder = new StringBuilder(formula);
+        foreach (var span in spans.Where(r => r.Name == from).OrderByDescending(r => r.Start))
+        {
+            var written = !span.Braced && IsBareColumnName(to) ? to : "{" + EscapeInBraces(to) + "}";
+            builder.Remove(offset + span.Start, span.Length).Insert(offset + span.Start, written);
+        }
+
+        var candidate = builder.ToString();
+        var reparsed = new FormulaParser();
+        if (!reparsed.Parse(candidate).IsSuccess || !reparsed._referenceSpans.Select(r => r.Name).SequenceEqual(expected))
+            return false;
+
+        renamed = candidate;
+        return true;
+    }
+
+    /// <summary>Whether <paramref name="name"/> is read as a column when written bare: an identifier that is no literal or keyword.</summary>
+    private static bool IsBareColumnName(string name) =>
+        name.Length > 0
+        && (char.IsLetter(name[0]) || name[0] == '_')
+        && name.All(c => char.IsLetterOrDigit(c) || c == '_')
+        && !BareWords.Contains(name);
+
+    /// <summary>The words a bare identifier is read as something other than a column.</summary>
+    private static readonly HashSet<string> BareWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TRUE", "FALSE", "NULL", "BLANK", "AND", "OR", "NOT"
+    };
+
+    /// <summary>A name as the text between braces, which reads a backslash as taking the next character as it is.</summary>
+    private static string EscapeInBraces(string name) =>
+        name.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("}", "\\}", StringComparison.Ordinal);
 
     private FormulaNode ParseExpression()
     {
@@ -242,9 +299,11 @@ public sealed partial class FormulaParser
         // Column reference: {column_name}
         if (Match("{"))
         {
+            var start = _position - 1;
             var columnName = ParseUntil('}');
             Expect("}");
             _columnReferences.Add(columnName);
+            _referenceSpans.Add((start, _position - start, columnName, Braced: true));
             return new ColumnReferenceNode { ColumnName = columnName };
         }
 
@@ -265,6 +324,7 @@ public sealed partial class FormulaParser
 
         // Boolean literal or function/keyword
         var identifier = ParseIdentifier();
+        var identifierEnd = _position;
         if (string.IsNullOrEmpty(identifier))
         {
             _errors.Add($"Expected expression at position {_position}");
@@ -308,8 +368,10 @@ public sealed partial class FormulaParser
             return new FunctionCallNode { FunctionName = identifier.ToUpperInvariant(), Arguments = args };
         }
 
-        // Bare identifier (treat as column reference)
+        // Bare identifier (treat as column reference). Whitespace may sit between it and here, so its span is found
+        // from where it ends, not from the position.
         _columnReferences.Add(identifier);
+        _referenceSpans.Add((identifierEnd - identifier.Length, identifier.Length, identifier, Braced: false));
         return new ColumnReferenceNode { ColumnName = identifier };
     }
 
