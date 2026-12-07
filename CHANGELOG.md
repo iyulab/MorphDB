@@ -8,6 +8,8 @@
   `t` was renamed to `t_old` and a new `t` was made, it read the new `t`. It now reads `t_old`, as a view does. To put
   another table in a target's place, delete the target and create it again under its name (with `whenTargetMissing` `null`
   or `empty`), or declare the lookup or rollup again.
+- Dependencies: ASP.NET Core packages 10.0.15 (a security release), HotChocolate 16.8.0, OpenTelemetry 1.21.0, StackExchange.Redis
+  3.5.0, ModelContextProtocol 2.4.1, Dapper 2.1.100 and patch releases of Serilog and Swashbuckle; built with the .NET SDK 10.0.404.
 
 ### Fixed
 

@@ -1,3 +1,4 @@
+using DotNet.Testcontainers.Builders;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -23,8 +24,8 @@ public static class TestPostgres
             .WithUsername("test")
             .WithPassword("test")
             .WithResourceMapping(
-                new FileInfo(Path.Combine(AppContext.BaseDirectory, "init.sql")),
-                "/docker-entrypoint-initdb.d/")
+                FilePath.Of(Path.Combine(AppContext.BaseDirectory, "init.sql")),
+                DirectoryPath.Of("/docker-entrypoint-initdb.d/"))
             .Build();
 
     /// <summary>The connection string for the service role.</summary>
