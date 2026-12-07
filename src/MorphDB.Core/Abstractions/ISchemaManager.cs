@@ -73,12 +73,12 @@ public interface ISchemaManager
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Soft-deletes a column, and its own CHECK with it.
+    /// Soft-deletes a column, and with it its own CHECK and every index over it or whose predicate reads it.
     /// </summary>
     /// <exception cref="Exceptions.SchemaException">
     /// <c>COLUMN_USED_BY_CHECK</c>: another column's CHECK reads the column. <c>COLUMN_USED_BY_WEBHOOK</c>: a webhook
     /// filter names it. <c>COLUMN_USED_BY_FORMULA</c>: another column's formula names it. <c>COLUMN_USED_BY_POLICY</c>:
-    /// a row-level security policy reads it.
+    /// a row-level security policy reads it. <c>COLUMN_USED_BY_VIEW</c>: a view reads it.
     /// </exception>
     Task DeleteColumnAsync(
         Guid columnId,

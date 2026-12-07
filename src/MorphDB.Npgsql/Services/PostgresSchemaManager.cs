@@ -909,12 +909,13 @@ public sealed class PostgresSchemaManager : ISchemaManager
         catch (PostgresException ex) when (ReferenceEquals(ex, ddlFailure))
         {
             // The change has been rolled back, so the policies can be read again — on a connection of their own.
-            // PostgreSQL will not change the type of a column a policy reads: the policy was
-            // checked against the type it had. Which policy that is, is the caller's to know.
+            // PostgreSQL will not change the type of a column a policy or a view reads: each was
+            // checked against the type it had. Which policy or view that is, is the caller's to know.
             if (ex.SqlState == PostgresErrorCodes.FeatureNotSupported)
             {
                 await using var connection = await _connections.OpenSystemAsync(cancellationToken);
-                if (await RowLevelSecurityRefusal.ForColumnAsync(connection, table!, column, "given another type", cancellationToken) is { } refusal)
+                if ((await RowLevelSecurityRefusal.ForColumnAsync(connection, table!, column, "given another type", cancellationToken)
+                    ?? await ViewColumnReferences.RefusalAsync(connection, table!, column, "given another type", cancellationToken)) is { } refusal)
                 {
                     throw refusal;
                 }
@@ -1062,7 +1063,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
     /// <summary>
     /// Gives a column its new logical name — and, when <paramref name="newPhysicalName"/> is given,
     /// renames the physical column to it — and follows the change in every row-level security
-    /// policy, every CHECK, every formula and every webhook filter of the table that reads the column, on the
+    /// policy, every CHECK, every formula, every webhook filter and every index of the table that reads the column, and
+    /// in every view that does (<see cref="ViewColumnReferences"/>, <see cref="IndexColumnReferences"/>), on the
     /// transaction given. All are written in logical column names: a rename that left a policy behind would
     /// leave one nothing can translate any more, one that left a CHECK behind would leave a constraint reading
     /// a field no row has, which the evaluator skips, one that left a formula behind would leave every read of
@@ -1075,6 +1077,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
     /// <c>COLUMN_USED_BY_CHECK</c>: a CHECK reads the column and cannot read the new name as a field.
     /// <c>COLUMN_USED_BY_WEBHOOK</c>: a webhook filter names the column and already names the new name.
     /// <c>COLUMN_USED_BY_FORMULA</c>: a formula names the column and cannot be written to name the new name.
+    /// <c>COLUMN_USED_BY_VIEW</c>: a view names the column and cannot name the new name, or uses it for something else.
     /// </exception>
     private static async Task RenameColumnWithReadersAsync(
         NpgsqlConnection connection,
@@ -1092,6 +1095,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
         var filters = await WebhookFilterColumns.PlanRenameAsync(
             connection, transaction, table, column.LogicalName, newLogicalName, cancellationToken);
         var formulas = await FormulaColumns.PlanRenameAsync(
+            connection, transaction, table, column.LogicalName, newLogicalName, cancellationToken);
+        var views = await ViewColumnReferences.PlanRenameAsync(
             connection, transaction, table, column.LogicalName, newLogicalName, cancellationToken);
 
         if (newPhysicalName is not null)
@@ -1126,6 +1131,9 @@ public sealed class PostgresSchemaManager : ISchemaManager
 
         await WebhookFilterColumns.WriteAsync(connection, transaction, filters, cancellationToken);
         await FormulaColumns.WriteAsync(connection, transaction, formulas, cancellationToken);
+        await ViewColumnReferences.WriteAsync(connection, transaction, views, cancellationToken);
+        await IndexColumnReferences.RenameAsync(
+            connection, transaction, table, column, newLogicalName, newPhysicalName, cancellationToken);
     }
 
     /// <summary>
@@ -1242,6 +1250,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
 
                 var dropColumnSql = DdlBuilder.BuildDropColumn(table.PhysicalName, column.PhysicalName);
                 await connection.ExecuteAsync(new CommandDefinition(dropColumnSql, transaction: transaction, cancellationToken: cancellationToken));
+                var droppedIndexes = await IndexColumnReferences.ForgetDroppedAsync(connection, transaction, table, cancellationToken);
 
                 // Soft delete metadata
                 await _repository.SoftDeleteColumnAsync(columnId, transaction, cancellationToken);
@@ -1256,7 +1265,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
                     Changes = new
                     {
                         ColumnId = columnId,
-                        column.LogicalName
+                        column.LogicalName,
+                        DroppedIndexes = droppedIndexes
                     }
                 }, transaction, cancellationToken);
             }, cancellationToken);
@@ -1265,10 +1275,12 @@ public sealed class PostgresSchemaManager : ISchemaManager
         {
             // A policy that reads the column depends on it, and the DROP carries no CASCADE —
             // deliberately: removing a column must not quietly remove the rule that guarded the
-            // table's rows. The caller changes or deletes the policy first, and is told which.
-            // (The failed change has been rolled back; the policies are read on a connection of their own.)
+            // table's rows. A view that reads it depends on it the same way. The caller changes or
+            // deletes the policy or the view first, and is told which.
+            // (The failed change has been rolled back; they are read on a connection of their own.)
             await using var connection = await _connections.OpenSystemAsync(cancellationToken);
-            if (await RowLevelSecurityRefusal.ForColumnAsync(connection, table, column, "deleted", cancellationToken) is { } refusal)
+            if ((await RowLevelSecurityRefusal.ForColumnAsync(connection, table, column, "deleted", cancellationToken)
+                ?? await ViewColumnReferences.RefusalAsync(connection, table, column, "deleted", cancellationToken)) is { } refusal)
             {
                 throw refusal;
             }

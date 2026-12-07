@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using MorphDB.Npgsql.Ddl;
 
 namespace MorphDB.Npgsql.Infrastructure;
 
@@ -58,6 +59,9 @@ internal static partial class SqlIdentifierRewriter
         }
     }
 
+    /// <summary>The name as a fragment writes it: bare when it can stand so, otherwise double-quoted.</summary>
+    public static string Written(string name) => BareIdentifier().IsMatch(name) ? name : DdlBuilder.QuoteIdentifier(name);
+
     private static string Translate(string token, Func<string, string?> map)
     {
         if (IsVerbatim(token))
@@ -84,6 +88,9 @@ internal static partial class SqlIdentifierRewriter
     // <c>t."c"</c>, <c>"t".c</c>, <c>"t"."c"</c>).
     [GeneratedRegex(@"'(?:[^']|'')*'|\{\{\w+(?:\.\w+)?\}\}|(?:\b[A-Za-z_][A-Za-z0-9_]*|""(?:[^""]|"""")*"")(?:\.(?:[A-Za-z_][A-Za-z0-9_]*\b|""(?:[^""]|"""")*""))?")]
     private static partial Regex Token();
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial Regex BareIdentifier();
 
     // One name inside an identifier token.
     [GeneratedRegex(@"""(?:[^""]|"""")*""|[A-Za-z_][A-Za-z0-9_]*")]

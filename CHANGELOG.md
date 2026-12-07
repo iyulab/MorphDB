@@ -45,6 +45,18 @@
   that names the column (a string literal that reads like it is left alone; a new name that cannot be written bare is
   written in braces). Deleting a column a formula names is refused with the new code `400 COLUMN_USED_BY_FORMULA`,
   naming the formula column. A formula already left naming a renamed or deleted column is not repaired: change it.
+- Renaming a column a view names left the view's declaration with the old name: the view still read, and every later
+  change of it was refused with `400 INVALID_EXPRESSION`. A rename now rewrites the declaration of every view that names
+  the column — of its own table or a joined one, in a source, an expression, a join condition, a filter, a group or an
+  order; aliases stay. A rename to a name with a dot while a view names the column, or to one a view over the table
+  already uses for something else (a function, an aggregate's alias it orders by), is refused with the new code
+  `400 COLUMN_USED_BY_VIEW`. A view already left with an old name is not repaired: change it, giving the parts that name it.
+- Deleting a column a view reads answered `500`, and changing its type `400 DDL_EXECUTION_FAILED` without saying which
+  view. Both are now refused with `400 COLUMN_USED_BY_VIEW`, naming the view.
+- A table listed an index over a renamed column under the old name, and kept listing an index that had gone with a
+  deleted column (one over it, or one whose `where` reads it), whose name then could not be used again. The list now
+  follows both. An index already listed under an old name is not repaired; one that is gone is taken off the list when a
+  column of its table is next deleted.
 
 ## 0.41.0
 

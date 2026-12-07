@@ -273,7 +273,7 @@ internal sealed partial class NativePolicyProjector
             stored, newLogicalName,
             $"Column '{oldLogicalName}' of table '{table.LogicalName}' cannot be renamed to '{newLogicalName}'");
 
-        var written = BareIdentifier().IsMatch(newLogicalName) ? newLogicalName : DdlBuilder.QuoteIdentifier(newLogicalName);
+        var written = SqlIdentifierRewriter.Written(newLogicalName);
 
         foreach (var policy in stored)
         {
@@ -954,9 +954,6 @@ internal sealed partial class NativePolicyProjector
 
     [GeneratedRegex(@"\$(\d+)")]
     private static partial Regex ParameterReference();
-
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
-    private static partial Regex BareIdentifier();
 
     [LoggerMessage(
         LogLevel.Warning,

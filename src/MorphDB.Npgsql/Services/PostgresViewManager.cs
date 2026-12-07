@@ -69,6 +69,8 @@ public sealed class PostgresViewManager : IViewManager
             throw new DuplicateNameException("View", request.Name);
         }
 
+        await using var tableLocks = await LockTablesAsync(request.ProjectId, request.Definition, cancellationToken);
+
         // Build the SELECT statement from view definition
         var queryBuilder = new ViewQueryBuilder(_metadataRepository, request.ProjectId);
         var definition = await queryBuilder.WithColumnsAsync(request.Definition, cancellationToken);
@@ -178,6 +180,9 @@ public sealed class PostgresViewManager : IViewManager
         // If definition changed, recreate the view
         var definition = request.Definition;
         string? selectStatement = null;
+        await using var tableLocks = request.Definition is null
+            ? null
+            : await LockTablesAsync(view.ProjectId, request.Definition, cancellationToken);
         if (request.Definition != null)
         {
             var queryBuilder = new ViewQueryBuilder(_metadataRepository, view.ProjectId);
@@ -668,6 +673,47 @@ public sealed class PostgresViewManager : IViewManager
             IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
             _ => value.ToString(),
         };
+    }
+
+    /// <summary>
+    /// The DDL locks of the tables <paramref name="definition"/> reads, held until the view is committed: a column renamed
+    /// between the definition being translated and being stored would leave the view naming it by its old name. A
+    /// rename ahead of this one is seen by the translation, which then refuses the name; one behind it finds the view. Taken
+    /// in the order every change that locks several tables takes them.
+    /// </summary>
+    private async Task<IAsyncDisposable> LockTablesAsync(Guid projectId, ViewDefinition definition, CancellationToken cancellationToken)
+    {
+        var tables = new SortedSet<Guid>();
+        foreach (var name in definition.Joins.Select(j => j.Table).Append(definition.BaseTable).Distinct(StringComparer.Ordinal))
+        {
+            // One that is not there is the translation's to refuse.
+            if (await _metadataRepository.GetTableByNameAsync(projectId, name, cancellationToken: cancellationToken) is { } table)
+                tables.Add(table.TableId);
+        }
+
+        var locks = new TableLocks();
+        try
+        {
+            foreach (var tableId in tables)
+                locks.Held.Push(await _lockManager.AcquireDdlLockAsync($"table:{tableId}", _options.LockTimeout, cancellationToken));
+            return locks;
+        }
+        catch
+        {
+            await locks.DisposeAsync();
+            throw;
+        }
+    }
+
+    private sealed class TableLocks : IAsyncDisposable
+    {
+        public Stack<IAsyncDisposable> Held { get; } = new();
+
+        public async ValueTask DisposeAsync()
+        {
+            while (Held.TryPop(out var held))
+                await held.DisposeAsync();
+        }
     }
 
     private static List<ViewColumnMetadata> BuildViewColumns(Guid viewId, ViewDefinition definition)
