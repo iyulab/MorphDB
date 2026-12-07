@@ -75,20 +75,18 @@ public sealed partial class CheckValidator : IValidator
         IDictionary<string, object?> row = change;
         if (stored is not null)
         {
-            row = new Dictionary<string, object?>(stored, StringComparer.OrdinalIgnoreCase);
+            row = new Dictionary<string, object?>(stored);
             foreach (var (field, named) in change)
                 row[field] = named;
         }
 
-        var types = new Dictionary<string, MorphDataType>(StringComparer.OrdinalIgnoreCase);
-        foreach (var column in table.Columns)
-            types[column.LogicalName] = column.DataType;
-
         // Every field a CHECK reads, as its column stores it: what the request wrote and what the row holds are then
         // the same kind of value, and a comparison between them says what the database would.
-        CheckOperand? Read(string field) => row.TryGetValue(field, out var raw)
-            ? CheckOperand.Of(raw, types.TryGetValue(field, out var type) ? type : null)
-            : null;
+        CheckOperand? Read(string field)
+        {
+            var column = ColumnOf(table, field);
+            return row.TryGetValue(column?.LogicalName ?? field, out var raw) ? CheckOperand.Of(raw, column?.DataType) : null;
+        }
 
         foreach (var column in checks)
         {
@@ -113,13 +111,22 @@ public sealed partial class CheckValidator : IValidator
     private static IEnumerable<ColumnMetadata> CheckedColumns(TableMetadata table) =>
         table.Columns.Where(c => !string.IsNullOrEmpty(c.CheckExpression) && c.IsActive);
 
-    /// <summary>The columns a CHECK reads: its own and every one its expression names.</summary>
-    private static IEnumerable<string> ReferencedFields(ColumnMetadata column) =>
-        CheckGrammar.Fields(column.CheckExpression!).Append(column.LogicalName);
+    /// <summary>
+    /// The column a CHECK's field names: the one of exactly that name, or else the one that differs only in case — as the
+    /// declaration accepted it. A row is keyed by the names its columns were declared with, so a field is looked up in it
+    /// by its column's name, not by the way the CHECK writes it. Null for a field that is no column of the table.
+    /// </summary>
+    private static ColumnMetadata? ColumnOf(TableMetadata table, string field) =>
+        table.Columns.FirstOrDefault(c => c.LogicalName == field)
+        ?? table.Columns.FirstOrDefault(c => c.LogicalName.Equals(field, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The columns a CHECK reads, by the names they were declared with: its own and every one its expression names.</summary>
+    private static IEnumerable<string> ReferencedFields(TableMetadata table, ColumnMetadata column) =>
+        CheckGrammar.Fields(column.CheckExpression!).Select(f => ColumnOf(table, f)?.LogicalName ?? f).Append(column.LogicalName);
 
     /// <summary>The CHECKs of <paramref name="table"/> that read at least one column <paramref name="change"/> names.</summary>
     internal static List<ColumnMetadata> ChecksTouchedBy(TableMetadata table, IDictionary<string, object?> change) =>
-        [.. CheckedColumns(table).Where(c => ReferencedFields(c).Any(change.ContainsKey))];
+        [.. CheckedColumns(table).Where(c => ReferencedFields(table, c).Any(change.ContainsKey))];
 
     /// <summary>
     /// The columns, not named by <paramref name="change"/>, that the CHECKs <paramref name="change"/> touches read:
@@ -128,11 +135,10 @@ public sealed partial class CheckValidator : IValidator
     internal static IReadOnlyList<ColumnMetadata> StoredColumnsNeeded(TableMetadata table, IDictionary<string, object?> change)
     {
         var logical = ChecksTouchedBy(table, change)
-            .SelectMany(ReferencedFields)
+            .SelectMany(c => ReferencedFields(table, c))
             .Where(f => !change.ContainsKey(f))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        return [.. table.Columns.Where(c => logical.Contains(c.LogicalName, StringComparer.OrdinalIgnoreCase))];
+            .ToHashSet();
+        return [.. table.Columns.Where(c => logical.Contains(c.LogicalName))];
     }
 
     /// <summary>

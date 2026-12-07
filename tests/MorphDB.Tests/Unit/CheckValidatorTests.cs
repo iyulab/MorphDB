@@ -382,6 +382,21 @@ public class CheckValidatorTests
             new Dictionary<string, object?> { ["low"] = "9", ["high"] = "10" }, stored: null).Should().NotBeEmpty();
     }
 
+    [Theory]
+    [InlineData("QTY > 0", 1, -1, false)]
+    [InlineData("qty > 0", 1, -1, true)]
+    [InlineData("qty > 0", -1, 1, false)]
+    public void AFieldThatIsExactlyOneColumnsName_IsThatColumn_NotOneThatDiffersInCase(string check, int lower, int upper, bool satisfied)
+    {
+        // A table made before such names were refused can have both.
+        var table = TypedTable(("qty", MorphDataType.Integer, check), ("QTY", MorphDataType.Integer, null));
+
+        var violations = CheckValidator.Violations(table, [table.Columns.ElementAt(0)],
+            new Dictionary<string, object?> { ["qty"] = lower }, new Dictionary<string, object?> { ["qty"] = 5, ["QTY"] = upper });
+
+        violations.Any().Should().Be(!satisfied);
+    }
+
     private static TableMetadata TypedTable(params (string Name, MorphDataType Type, string? Check)[] columns)
     {
         var tableId = Guid.NewGuid();

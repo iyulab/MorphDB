@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- A CHECK that names a column in another case than it was declared with (`high >= LOW` over `low`) was accepted and then
+  not held: a write found no value under that spelling and let every row through. A write now finds the column the
+  declaration found, so one that passed before can be refused. Stored rows are not re-examined.
 - Renaming a column left every CHECK that reads it — its own (`qty > 0`) and another column's (`high >= low`) — reading
   the old name, a field no row has, so the CHECK let every value through. A rename now rewrites those CHECKs to the new
   name in the same change; a quoted literal or a pattern that reads like the old name is left as it is. A new name a
