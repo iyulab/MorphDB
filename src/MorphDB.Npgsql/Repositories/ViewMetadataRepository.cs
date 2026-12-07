@@ -284,6 +284,19 @@ public sealed class ViewMetadataRepository : IViewMetadataRepository
         return MapToViewColumnMetadata(result);
     }
 
+    public async Task DeleteViewColumnsAsync(
+        Guid viewId,
+        NpgsqlTransaction? transaction = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var lease = await LeaseSystemAsync(transaction, cancellationToken);
+        await lease.Connection.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM morphdb._morph_view_columns WHERE view_id = @ViewId",
+            new { ViewId = viewId },
+            transaction,
+            cancellationToken: cancellationToken));
+    }
+
     public async Task<IReadOnlyList<ViewColumnMetadata>> GetViewColumnsAsync(
         Guid viewId,
         CancellationToken cancellationToken = default)

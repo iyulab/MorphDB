@@ -169,6 +169,37 @@ public class ViewColumnChangeContractTests
         (await DeleteColumnAsync(table, "price")).StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_view_is_changed_to_the_columns_given_and_lists_and_reads_them(bool materialized)
+    {
+        var table = await CreateTableAsync();
+        await InsertAsync(table, "a", 2);
+        var view = await CreateViewAsync(new CreateViewApiRequest
+        {
+            Name = Name("vw"),
+            BaseTable = table,
+            Materialized = materialized,
+            Columns = [new ViewColumnApiSpec { Source = "price", Alias = "price" }, new ViewColumnApiSpec { Source = "note", Alias = "note" }],
+        });
+
+        // One more, then one fewer and another type under a name it had.
+        await PatchViewAsync(view, new { columns = new object[] { new { source = "price", alias = "price" }, new { source = "note", alias = "note" }, new { expression = "price * 2", alias = "twice", dataType = "integer" } } });
+        (await ColumnsAsync(view)).Should().Equal("price:Integer:", "note:Text:", "twice:Integer:price * 2");
+        (await RowsAsync(view, "?filter=twice:eq:4")).Should().ContainSingle();
+
+        await PatchViewAsync(view, new { columns = new[] { new { source = "note", alias = "price" } } });
+        (await ColumnsAsync(view)).Should().Equal("price:Text:");
+        (await RowsAsync(view, "?filter=price:eq:a")).Should().ContainSingle();
+
+        (await DeleteColumnAsync(table, "price")).StatusCode.Should().Be(HttpStatusCode.NoContent, "the view no longer reads it");
+    }
+
+    private async Task<List<string>> ColumnsAsync(string view) =>
+        [.. (await _client.GetFromJsonAsync<JsonElement>($"/api/views/{view}", Ct)).GetProperty("columns").EnumerateArray()
+            .Select(c => $"{c.GetProperty("name")}:{c.GetProperty("dataType")}:{c.GetProperty("expression")}")];
+
     private static string Name(string prefix) => $"{prefix}_{Guid.NewGuid():N}"[..24];
 
     private static async Task ShouldBeUsedByViewAsync(HttpResponseMessage response, string view)
@@ -239,9 +270,9 @@ public class ViewColumnChangeContractTests
         }, Ct);
     }
 
-    private async Task<List<JsonElement>> RowsAsync(string view)
+    private async Task<List<JsonElement>> RowsAsync(string view, string query = "")
     {
-        var response = await _client.GetAsync($"/api/views/{view}/data", Ct);
+        var response = await _client.GetAsync($"/api/views/{view}/data{query}", Ct);
         var text = await response.Content.ReadAsStringAsync(Ct);
         response.StatusCode.Should().Be(HttpStatusCode.OK, text);
         return [.. JsonElement.Parse(text).GetProperty("data").EnumerateArray()];

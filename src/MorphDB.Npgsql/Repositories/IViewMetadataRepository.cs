@@ -84,6 +84,14 @@ public interface IViewMetadataRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Deletes the column metadata of a view, for a change that gives it other columns.
+    /// </summary>
+    Task DeleteViewColumnsAsync(
+        Guid viewId,
+        NpgsqlTransaction? transaction = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Gets all columns for a view.
     /// </summary>
     Task<IReadOnlyList<ViewColumnMetadata>> GetViewColumnsAsync(

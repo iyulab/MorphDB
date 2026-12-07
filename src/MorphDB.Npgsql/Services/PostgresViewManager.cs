@@ -206,8 +206,7 @@ public sealed class PostgresViewManager : IViewManager
                     }
                     else
                     {
-                        await connection.ExecuteAsync(new CommandDefinition(
-                            DdlBuilder.BuildCreateOrReplaceView(view.PhysicalName, selectStatement), transaction: transaction, cancellationToken: cancellationToken));
+                        await ReplaceViewAsync(connection, transaction, view.PhysicalName, selectStatement, cancellationToken);
                     }
                 });
             }
@@ -222,6 +221,14 @@ public sealed class PostgresViewManager : IViewManager
                 request.Description,
                 transaction,
                 cancellationToken);
+
+            // The columns a read of the view is checked against are those of the definition it now has.
+            if (definition is not null)
+            {
+                await _viewRepository.DeleteViewColumnsAsync(request.ViewId, transaction, cancellationToken);
+                foreach (var column in BuildViewColumns(request.ViewId, definition))
+                    await _viewRepository.InsertViewColumnAsync(column, transaction, cancellationToken);
+            }
 
             // Log the change
             await _changeLogger.LogViewUpdatedAsync(request.ViewId, request.Name, transaction, cancellationToken);
@@ -464,6 +471,34 @@ public sealed class PostgresViewManager : IViewManager
             "every name in a join condition or column expression must be a column of the base table or of a joined table, "
             + "written as the table's own reads name it, and as table.column when it belongs to a joined table (each part may be quoted).",
             build);
+
+    /// <summary>
+    /// Gives a view another query. PostgreSQL replaces a view in place, keeping what was granted on it, only while its
+    /// columns stay and new ones come last; a change that takes a column away, renames or retypes one builds the view anew.
+    /// </summary>
+    private static async Task ReplaceViewAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string physicalName,
+        string selectStatement,
+        CancellationToken cancellationToken)
+    {
+        async Task ExecuteAsync(string statement) => await connection.ExecuteAsync(
+            new CommandDefinition(statement, transaction: transaction, cancellationToken: cancellationToken));
+
+        const string beforeReplace = "before_replace";
+        await transaction.SaveAsync(beforeReplace, cancellationToken);
+        try
+        {
+            await ExecuteAsync(DdlBuilder.BuildCreateOrReplaceView(physicalName, selectStatement));
+        }
+        catch (PostgresException pg) when (pg.SqlState == PostgresErrorCodes.InvalidTableDefinition)
+        {
+            await transaction.RollbackAsync(beforeReplace, cancellationToken);
+            await ExecuteAsync(DdlBuilder.BuildDropView(physicalName));
+            await ExecuteAsync(DdlBuilder.BuildCreateView(physicalName, selectStatement));
+        }
+    }
 
     /// <summary>
     /// Creates a materialized view — in place of the one it has, when <paramref name="replace"/> —

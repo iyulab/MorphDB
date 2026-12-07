@@ -53,6 +53,9 @@
   `400 COLUMN_USED_BY_VIEW`. A view already left with an old name is not repaired: change it, giving the parts that name it.
 - Deleting a column a view reads answered `500`, and changing its type `400 DDL_EXECUTION_FAILED` without saying which
   view. Both are now refused with `400 COLUMN_USED_BY_VIEW`, naming the view.
+- Changing a view's `columns` left it listing the columns it had before, so a condition on a new one was refused as a
+  column the view does not have; and taking a column away, or giving another under its name, answered `500` unless the
+  view was materialized. The view now has, lists and reads the columns the change gives.
 - A table listed an index over a renamed column under the old name, and kept listing an index that had gone with a
   deleted column (one over it, or one whose `where` reads it), whose name then could not be used again. The list now
   follows both. An index already listed under an old name is not repaired; one that is gone is taken off the list when a
