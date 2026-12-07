@@ -174,15 +174,8 @@ public sealed class CachingSchemaManagerDecorator : ISchemaManager
         CancellationToken cancellationToken = default)
     {
         var column = await _inner.UpdateColumnAsync(request, cancellationToken);
-
-        // Get the table for this column and invalidate
-        var table = await _inner.GetTableByIdAsync(column.TableId, cancellationToken);
-        if (table is not null)
-        {
-            await _cache.InvalidateTableAsync(table.TableId, cancellationToken);
-            await _cache.InvalidateTableAsync(table.ProjectId, table.LogicalName, cancellationToken);
-        }
-
+        await InvalidateTablesNamingColumnsOfAsync(
+            await _inner.GetTableByIdAsync(column.TableId, cancellationToken), cancellationToken);
         return column;
     }
 
@@ -191,15 +184,8 @@ public sealed class CachingSchemaManagerDecorator : ISchemaManager
         CancellationToken cancellationToken = default)
     {
         var column = await _inner.RenameColumnAsync(request, cancellationToken);
-
-        // Invalidate table cache (column name changed affects schema)
-        var table = await _inner.GetTableByIdAsync(column.TableId, cancellationToken);
-        if (table is not null)
-        {
-            await _cache.InvalidateTableAsync(table.TableId, cancellationToken);
-            await _cache.InvalidateTableAsync(table.ProjectId, table.LogicalName, cancellationToken);
-        }
-
+        await InvalidateTablesNamingColumnsOfAsync(
+            await _inner.GetTableByIdAsync(column.TableId, cancellationToken), cancellationToken);
         return column;
     }
 
@@ -208,16 +194,10 @@ public sealed class CachingSchemaManagerDecorator : ISchemaManager
         CancellationToken cancellationToken = default)
     {
         // Find the owning table before deletion so we can invalidate cache
-        var tables = await FindTableForColumnAsync(columnId, cancellationToken);
+        var table = await FindTableForColumnAsync(columnId, cancellationToken);
 
         await _inner.DeleteColumnAsync(columnId, cancellationToken);
-
-        // Invalidate both ID and name-based cache keys
-        if (tables is not null)
-        {
-            await _cache.InvalidateTableAsync(tables.TableId, cancellationToken);
-            await _cache.InvalidateTableAsync(tables.ProjectId, tables.LogicalName, cancellationToken);
-        }
+        await InvalidateTablesNamingColumnsOfAsync(table, cancellationToken);
     }
 
     public async Task<IndexMetadata> CreateIndexAsync(
@@ -303,6 +283,22 @@ public sealed class CachingSchemaManagerDecorator : ISchemaManager
 
 
     #region Cache Invalidation Helpers
+
+    /// <summary>
+    /// Forgets every table of the project <paramref name="table"/> is in: a change of its column is written into the lookups
+    /// and rollups of other tables that name it, and takes a relation off the table at its other end.
+    /// </summary>
+    private async Task InvalidateTablesNamingColumnsOfAsync(TableMetadata? table, CancellationToken cancellationToken)
+    {
+        if (table is null)
+            return;
+
+        foreach (var any in await _inner.ListTablesAsync(table.ProjectId, cancellationToken))
+        {
+            await _cache.InvalidateTableAsync(any.TableId, cancellationToken);
+            await _cache.InvalidateTableAsync(any.ProjectId, any.LogicalName, cancellationToken);
+        }
+    }
 
     private async Task<TableMetadata?> FindTableForColumnAsync(
         Guid columnId,

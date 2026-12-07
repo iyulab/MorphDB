@@ -60,6 +60,27 @@
   deleted column (one over it, or one whose `where` reads it), whose name then could not be used again. The list now
   follows both. An index already listed under an old name is not repaired; one that is gone is taken off the list when a
   column of its table is next deleted.
+- Renaming a column a lookup or a rollup names — the lookup's own `relationColumn`, or a column of the target — left the
+  declaration with the old name: every read of the table that carries it was refused with `400 INVALID_EXPRESSION`, and
+  one declared with `whenTargetMissing` `null` or `empty` read nothing, with no error, from a target that was there. A
+  rename now rewrites every lookup and rollup of the project that names the column. A rename to a name with a space or a
+  comma while one orders by the column, and a delete of a column one needs, are refused with the new codes
+  `400 COLUMN_USED_BY_LOOKUP` and `400 COLUMN_USED_BY_ROLLUP`, naming the column that carries it; a target declared to be
+  missing at times still loses its columns freely. A declaration already left with an old name is not repaired: delete
+  the column and add it again.
+- Deleting a column a relation points at answered `500`, or, for a relation that does not enforce, left the relation
+  pointing at nothing. It is now refused with the new code `400 COLUMN_USED_BY_RELATION`, naming the relation, and so is
+  making the column no longer unique while the relation's foreign key needs it. Deleting the column a relation is
+  declared on deletes the relation with it, where the relation stayed listed and could not be deleted; one left so can
+  be deleted now.
+- A name a rename had let go could not be used again: under the old name of a renamed one, adding a column or creating a
+  table was refused with `400 DDL_EXECUTION_FAILED`, adding a derived column with `409`, and creating a view answered `500`.
+- `ISchemaManager.RenameColumnAsync` renamed the physical column and left the constraints named after the old one, so
+  deleting a relation left its foreign key refusing writes, and a column made no longer unique still refused duplicates.
+  It now changes the logical name only, as renaming over HTTP does, and constraints are found by the column they are on,
+  which also lets go of those an earlier rename left.
+- With the distributed schema cache, a change of a column left the cached definitions of other tables that name it as
+  they were until they expired.
 
 ## 0.41.0
 

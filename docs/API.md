@@ -159,6 +159,10 @@ on it, so changing the project default later leaves existing relations as they a
 constraint was decided at the same moment, and a relation cannot start claiming enforcement that
 nothing behind it holds.
 
+**Since 0.42.0** a relation goes with the column it is declared on: deleting `sourceColumn` deletes it. The column it points
+at stays while it does: deleting `targetColumn`, either end of a `many-to-many` relation, or making `targetColumn` no longer
+unique under an enforcing relation is refused with `400 COLUMN_USED_BY_RELATION`, naming the relation.
+
 > `settings` replaces the whole object rather than merging, so send every setting the project should
 > end up with — see [Audit retention](#audit-retention).
 
@@ -1342,6 +1346,11 @@ own columns. It is declared like any other column, with a `lookup` object:
 A lookup reads exactly one target row per row — several matches never repeat the row — and reads
 `null` when nothing matches.
 
+**Since 0.42.0** a lookup and a [rollup](#rollup-columns) follow a rename of any column they name, in this table or the
+target. A new name with a space or a comma is refused while one orders by the column, and so is deleting a column one
+needs: `400 COLUMN_USED_BY_LOOKUP` or `400 COLUMN_USED_BY_ROLLUP`, naming the column that carries it — delete that column
+first. With `whenTargetMissing` `null` or `empty` the target's columns can be deleted, and the column reads as that says.
+
 ## Rollup columns
 
 A rollup column summarises the rows of another table that point at this row — the count of a
@@ -2063,6 +2072,9 @@ both.
 | 400 | `COLUMN_USED_BY_WEBHOOK` | **Since 0.42.0** Deleting a column a webhook `filter` names, or renaming such a column to a name the filter already has as another key — the answer names the webhook; change its filter or delete it first |
 | 400 | `COLUMN_USED_BY_FORMULA` | **Since 0.42.0** Deleting a column a formula column of the table names — the answer names the formula column and its formula; change or delete it first |
 | 400 | `COLUMN_USED_BY_VIEW` | **Since 0.42.0** Deleting or retyping a column a view reads, or renaming a column to a name a view that names it cannot take or already uses for something else — the answer names the view; change or delete it first, or choose another name |
+| 400 | `COLUMN_USED_BY_LOOKUP` | **Since 0.42.0** Deleting a column a lookup needs, or renaming one a lookup orders by to a name with a space or a comma — the answer names the lookup column and its table; delete it first, or choose another name |
+| 400 | `COLUMN_USED_BY_ROLLUP` | **Since 0.42.0** The same for a rollup, and renaming the column it summarises to `*` |
+| 400 | `COLUMN_USED_BY_RELATION` | **Since 0.42.0** Deleting a column a relation points at, or an end of a many-to-many relation, or making a column no longer unique while a relation's foreign key points at it — the answer names the relation; delete it first |
 | 400 | `EMPTY_BATCH` | A batch request with no operations |
 | 400 | `EMPTY_DATA` | A batch write with no rows |
 | 400 | `EMPTY_TRANSACTION` | A transaction with no operations |

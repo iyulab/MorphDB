@@ -12,8 +12,8 @@ namespace MorphDB.Npgsql.Infrastructure;
 internal static class IndexColumnReferences
 {
     /// <summary>
-    /// Names <paramref name="column"/> as <paramref name="to"/> — and, when <paramref name="newPhysicalName"/> is given, by
-    /// that physical name — in every index of <paramref name="table"/>, on the transaction of the rename.
+    /// Names <paramref name="column"/> as <paramref name="to"/> in every index of <paramref name="table"/>, on the transaction
+    /// of the rename.
     /// </summary>
     public static async Task RenameAsync(
         NpgsqlConnection connection,
@@ -21,7 +21,6 @@ internal static class IndexColumnReferences
         TableMetadata table,
         ColumnMetadata column,
         string to,
-        string? newPhysicalName,
         CancellationToken cancellationToken)
     {
         await connection.ExecuteAsync(new CommandDefinition(
@@ -30,16 +29,14 @@ internal static class IndexColumnReferences
             SET columns = (
                 SELECT jsonb_agg(
                     CASE WHEN entry.value->>'column_id' = @ColumnId
-                         THEN entry.value || jsonb_build_object(
-                             'logical_name', @LogicalName::text,
-                             'physical_name', COALESCE(@PhysicalName::text, entry.value->>'physical_name'))
+                         THEN entry.value || jsonb_build_object('logical_name', @LogicalName::text)
                          ELSE entry.value
                     END ORDER BY entry.ordinality)
                 FROM jsonb_array_elements(columns) WITH ORDINALITY entry)
             WHERE table_id = @TableId AND is_active = true
               AND columns @> jsonb_build_array(jsonb_build_object('column_id', @ColumnId::text))
             """,
-            new { table.TableId, ColumnId = column.ColumnId.ToString(), LogicalName = to, PhysicalName = newPhysicalName },
+            new { table.TableId, ColumnId = column.ColumnId.ToString(), LogicalName = to },
             transaction,
             cancellationToken: cancellationToken));
 

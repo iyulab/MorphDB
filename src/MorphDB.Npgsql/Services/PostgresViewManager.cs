@@ -44,6 +44,21 @@ public sealed class PostgresViewManager : IViewManager
         _options = options ?? new SchemaManagerOptions();
     }
 
+    /// <summary>
+    /// The physical name of a new view: made from its logical name, unless a view renamed since still has that one — a
+    /// physical name is given once and a rename leaves it — and then from its id as well.
+    /// </summary>
+    private async Task<string> FreeViewNameAsync(Guid projectId, string logicalName, Guid viewId, CancellationToken cancellationToken)
+    {
+        var name = _nameHasher.GenerateViewName(projectId, logicalName);
+        await using var connection = await _connections.OpenSystemAsync(cancellationToken);
+        var taken = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT 1 FROM morphdb._morph_views WHERE physical_name = @Name AND is_active = true)",
+            new { Name = name },
+            cancellationToken: cancellationToken));
+        return taken ? _nameHasher.GenerateViewName(projectId, $"{logicalName}:{viewId}") : name;
+    }
+
     public async Task<ViewMetadata> CreateViewAsync(
         CreateViewRequest request,
         CancellationToken cancellationToken = default)
@@ -51,8 +66,6 @@ public sealed class PostgresViewManager : IViewManager
         LogicalNameValidator.ValidateEntityName(request.Name, "View");
 
         var viewId = Guid.NewGuid();
-        var physicalName = _nameHasher.GenerateViewName(request.ProjectId, request.Name);
-
         // Acquire advisory lock for DDL. It is held by name: the new view's id is known to nobody else, so a
         // lock on it would serialize nothing, and two requests for one name would build the same physical
         // view. The second waits here for the first and then finds the name taken.
@@ -68,6 +81,8 @@ public sealed class PostgresViewManager : IViewManager
         {
             throw new DuplicateNameException("View", request.Name);
         }
+
+        var physicalName = await FreeViewNameAsync(request.ProjectId, request.Name, viewId, cancellationToken);
 
         await using var tableLocks = await LockTablesAsync(request.ProjectId, request.Definition, cancellationToken);
 

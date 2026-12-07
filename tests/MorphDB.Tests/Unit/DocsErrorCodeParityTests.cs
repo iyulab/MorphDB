@@ -36,7 +36,8 @@ public class DocsErrorCodeParityTests
         "RATE_LIMIT_EXCEEDED",
         // SchemaException codes with contract weight
         "TABLE_HAS_DEPENDENTS", "INVALID_EXPRESSION", "COLUMN_USED_BY_POLICY", "COLUMN_USED_BY_CHECK", "COLUMN_USED_BY_WEBHOOK",
-        "COLUMN_USED_BY_FORMULA",
+        "COLUMN_USED_BY_FORMULA", "COLUMN_USED_BY_VIEW", "COLUMN_USED_BY_LOOKUP",
+        "COLUMN_USED_BY_ROLLUP", "COLUMN_USED_BY_RELATION",
         // SchemaException / ValidationException codes the schema routes pass through unchanged —
         // the controllers answer with ex.ErrorCode rather than flattening it, so these reach the
         // wire whether the handler or an action's catch answers

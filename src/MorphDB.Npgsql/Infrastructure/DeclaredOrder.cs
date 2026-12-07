@@ -84,6 +84,29 @@ internal static class DeclaredOrder
         return string.Join(", ", terms);
     }
 
+    /// <summary>The columns a well-formed <paramref name="order"/> names, in order; none when there is no order.</summary>
+    public static IEnumerable<string> Names(string? order) =>
+        string.IsNullOrWhiteSpace(order) || SyntaxErrors(order).Any()
+            ? []
+            : order.Split(',').Select(term => term.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)[0]);
+
+    /// <summary>
+    /// <paramref name="order"/> with each column it names named as <paramref name="rename"/> says, directions kept. False when
+    /// a new name cannot stand in an order: one with a space or a comma.
+    /// </summary>
+    public static bool TryRename(string? order, Func<string, string> rename, out string? renamed)
+    {
+        renamed = order;
+        var names = Names(order).ToList();
+        var expected = names.Select(rename).ToList();
+        if (names.SequenceEqual(expected, StringComparer.Ordinal))
+            return true;
+
+        renamed = string.Join(", ", order!.Split(',').Select((term, i) =>
+            term.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, var direction] ? $"{expected[i]} {direction}" : expected[i]));
+        return Names(renamed).SequenceEqual(expected, StringComparer.Ordinal);
+    }
+
     private static bool IsDirection(string word) =>
         word.Equals("asc", StringComparison.OrdinalIgnoreCase) || word.Equals("desc", StringComparison.OrdinalIgnoreCase);
 

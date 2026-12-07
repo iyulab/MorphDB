@@ -75,7 +75,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
 
         await EnsureTableNameFreeAsync(request.ProjectId, request.LogicalName, cancellationToken);
 
-        var plan = PlanTable(request, tableId);
+        var plan = PlanTable(request, tableId, await FreeTableNameAsync(request.ProjectId, request.LogicalName, tableId, cancellationToken));
         return await InUnitAsync(
             (connection, transaction) => ApplyTableAsync(plan, connection, transaction, cancellationToken),
             cancellationToken);
@@ -109,6 +109,31 @@ public sealed class PostgresSchemaManager : ISchemaManager
     }
 
     /// <summary>
+    /// The physical name of a new table: made from its logical name, unless a table renamed since still has that one — a
+    /// physical name is given once and a rename leaves it — and then from its id as well.
+    /// </summary>
+    private async Task<string> FreeTableNameAsync(Guid projectId, string logicalName, Guid tableId, CancellationToken cancellationToken)
+    {
+        var name = _nameHasher.GenerateTableName(projectId, logicalName);
+        await using var connection = await _connections.OpenSystemAsync(cancellationToken);
+        var taken = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS (SELECT 1 FROM morphdb._morph_tables WHERE physical_name = @Name AND is_active = true)",
+            new { Name = name },
+            cancellationToken: cancellationToken));
+        return taken ? _nameHasher.GenerateTableName(projectId, $"{logicalName}:{tableId}") : name;
+    }
+
+    /// <summary>The physical name of a column added to <paramref name="table"/>, by the rule of <see cref="FreeTableNameAsync"/>.</summary>
+    private string FreeColumnName(TableMetadata table, string logicalName, Guid columnId, bool isVirtual)
+    {
+        var name = isVirtual ? $"virtual_{logicalName}" : _nameHasher.GenerateColumnName(table.TableId, logicalName);
+        if (table.Columns.All(c => c.PhysicalName != name))
+            return name;
+
+        return isVirtual ? $"virtual_{columnId:N}" : _nameHasher.GenerateColumnName(table.TableId, $"{logicalName}:{columnId}");
+    }
+
+    /// <summary>
     /// What a table is made of -- its description, its columns and the definitions the DDL builds them from --
     /// worked out from the request alone, before anything is written.
     /// </summary>
@@ -118,10 +143,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
         List<ColumnDefinition> ColumnDefinitions,
         SystemColumnOptions SystemColumns);
 
-    private TablePlan PlanTable(CreateTableRequest request, Guid tableId)
+    private TablePlan PlanTable(CreateTableRequest request, Guid tableId, string physicalTableName)
     {
-        var physicalTableName = _nameHasher.GenerateTableName(request.ProjectId, request.LogicalName);
-
         // Build column metadata
         var columns = new List<ColumnMetadata>();
         var columnDefinitions = new List<ColumnDefinition>();
@@ -635,9 +658,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
         var isVirtualColumn = request.LookupConfig != null || request.RollupConfig != null || request.FormulaConfig != null;
 
         // Virtual columns don't have a physical column in the database
-        var physicalColName = isVirtualColumn
-            ? $"virtual_{request.LogicalName}"
-            : _nameHasher.GenerateColumnName(request.TableId, request.LogicalName);
+        var physicalColName = FreeColumnName(table, request.LogicalName, columnId, isVirtualColumn);
 
         var nativeType = isVirtualColumn
             ? "virtual"
@@ -850,7 +871,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
                 if (renamesLogically)
                 {
                     await RenameColumnWithReadersAsync(
-                        connection, transaction, table!, column, request.LogicalName!, newPhysicalName: null, request.DefaultValue,
+                        connection, transaction, table!, column, request.LogicalName!, request.DefaultValue,
                         ownCheckReplaced: request.CheckExpression is not null, cancellationToken);
                 }
                 else
@@ -977,10 +998,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
             }
             else
             {
-                var dropUniqueSql = DdlBuilder.BuildDropUniqueConstraint(
-                    table.PhysicalName, constraintName);
-                await connection.ExecuteAsync(new CommandDefinition(
-                    dropUniqueSql, transaction: transaction, cancellationToken: cancellationToken));
+                await RelationColumnReferences.DropUniqueAsync(connection, transaction, table, column, cancellationToken);
             }
         }
     }
@@ -1018,12 +1036,6 @@ public sealed class PostgresSchemaManager : ISchemaManager
             throw new SchemaVersionConflictException(request.ExpectedVersion, currentVersion);
         }
 
-        // A stored column's physical name follows its logical one. A system or virtual column keeps
-        // the physical name it has: only its logical name changes, in metadata.
-        var newPhysicalName = !column.IsSystemColumn && !column.PhysicalName.StartsWith("virtual_", StringComparison.Ordinal)
-            ? _nameHasher.GenerateColumnName(column.TableId, request.NewLogicalName)
-            : null;
-
         // Whoever writes a policy reads the table's stored policies under this lock and writes them
         // back; without it, a policy written while the column is renamed could keep the old name. Held
         // until the rename is committed, on a connection of its own.
@@ -1034,7 +1046,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
         await InUnitAsync(async (connection, transaction) =>
         {
             await RenameColumnWithReadersAsync(
-                connection, transaction, table, column, request.NewLogicalName, newPhysicalName, defaultValue: null, ownCheckReplaced: false, cancellationToken);
+                connection, transaction, table, column, request.NewLogicalName, defaultValue: null, ownCheckReplaced: false, cancellationToken);
 
             await _repository.IncrementVersionAsync(column.TableId, transaction, cancellationToken);
 
@@ -1061,11 +1073,11 @@ public sealed class PostgresSchemaManager : ISchemaManager
     }
 
     /// <summary>
-    /// Gives a column its new logical name — and, when <paramref name="newPhysicalName"/> is given,
-    /// renames the physical column to it — and follows the change in every row-level security
+    /// Gives a column its new logical name — the physical one is given once, and the constraints named after it
+    /// are found by it — and follows the change in every row-level security
     /// policy, every CHECK, every formula, every webhook filter and every index of the table that reads the column, and
-    /// in every view that does (<see cref="ViewColumnReferences"/>, <see cref="IndexColumnReferences"/>), on the
-    /// transaction given. All are written in logical column names: a rename that left a policy behind would
+    /// in every view, lookup and rollup that does (<see cref="ViewColumnReferences"/>, <see cref="DerivedColumnReferences"/>,
+    /// <see cref="IndexColumnReferences"/>), on the transaction given. All are written in logical column names: a rename that left a policy behind would
     /// leave one nothing can translate any more, one that left a CHECK behind would leave a constraint reading
     /// a field no row has, which the evaluator skips, one that left a formula behind would leave every read of
     /// the table refused (<see cref="FormulaColumns"/>), and one that left a filter behind would leave a webhook
@@ -1078,6 +1090,7 @@ public sealed class PostgresSchemaManager : ISchemaManager
     /// <c>COLUMN_USED_BY_WEBHOOK</c>: a webhook filter names the column and already names the new name.
     /// <c>COLUMN_USED_BY_FORMULA</c>: a formula names the column and cannot be written to name the new name.
     /// <c>COLUMN_USED_BY_VIEW</c>: a view names the column and cannot name the new name, or uses it for something else.
+    /// <c>COLUMN_USED_BY_LOOKUP</c>, <c>COLUMN_USED_BY_ROLLUP</c>: one orders by the column and cannot by the new name.
     /// </exception>
     private static async Task RenameColumnWithReadersAsync(
         NpgsqlConnection connection,
@@ -1085,7 +1098,6 @@ public sealed class PostgresSchemaManager : ISchemaManager
         TableMetadata table,
         ColumnMetadata column,
         string newLogicalName,
-        string? newPhysicalName,
         string? defaultValue,
         bool ownCheckReplaced,
         CancellationToken cancellationToken)
@@ -1098,22 +1110,17 @@ public sealed class PostgresSchemaManager : ISchemaManager
             connection, transaction, table, column.LogicalName, newLogicalName, cancellationToken);
         var views = await ViewColumnReferences.PlanRenameAsync(
             connection, transaction, table, column.LogicalName, newLogicalName, cancellationToken);
-
-        if (newPhysicalName is not null)
-        {
-            var renameSql = DdlBuilder.BuildRenameColumn(table.PhysicalName, column.PhysicalName, newPhysicalName);
-            await connection.ExecuteAsync(new CommandDefinition(renameSql, transaction: transaction, cancellationToken: cancellationToken));
-        }
+        var derived = await DerivedColumnReferences.PlanRenameAsync(
+            connection, transaction, table, column.LogicalName, newLogicalName, cancellationToken);
 
         await connection.ExecuteAsync(new CommandDefinition(
             """
             UPDATE morphdb._morph_columns
             SET logical_name = @LogicalName,
-                physical_name = COALESCE(@PhysicalName, physical_name),
                 default_value = COALESCE(@DefaultValue, default_value)
             WHERE column_id = @ColumnId
             """,
-            new { column.ColumnId, LogicalName = newLogicalName, PhysicalName = newPhysicalName, DefaultValue = defaultValue },
+            new { column.ColumnId, LogicalName = newLogicalName, DefaultValue = defaultValue },
             transaction,
             cancellationToken: cancellationToken));
 
@@ -1132,8 +1139,9 @@ public sealed class PostgresSchemaManager : ISchemaManager
         await WebhookFilterColumns.WriteAsync(connection, transaction, filters, cancellationToken);
         await FormulaColumns.WriteAsync(connection, transaction, formulas, cancellationToken);
         await ViewColumnReferences.WriteAsync(connection, transaction, views, cancellationToken);
+        await DerivedColumnReferences.WriteAsync(connection, transaction, derived, cancellationToken);
         await IndexColumnReferences.RenameAsync(
-            connection, transaction, table, column, newLogicalName, newPhysicalName, cancellationToken);
+            connection, transaction, table, column, newLogicalName, cancellationToken);
     }
 
     /// <summary>
@@ -1247,10 +1255,13 @@ public sealed class PostgresSchemaManager : ISchemaManager
                 await EnsureNoCheckReadsAsync(connection, transaction, table, column, cancellationToken);
                 await WebhookFilterColumns.EnsureNoneNamesAsync(connection, transaction, table, column.LogicalName, cancellationToken);
                 await FormulaColumns.EnsureNoneNamesAsync(connection, transaction, table, column, cancellationToken);
+                await DerivedColumnReferences.EnsureNoneNeedsAsync(connection, transaction, table, column, cancellationToken);
+                await RelationColumnReferences.EnsureNonePointsAtAsync(connection, transaction, table, column, cancellationToken);
 
                 var dropColumnSql = DdlBuilder.BuildDropColumn(table.PhysicalName, column.PhysicalName);
                 await connection.ExecuteAsync(new CommandDefinition(dropColumnSql, transaction: transaction, cancellationToken: cancellationToken));
                 var droppedIndexes = await IndexColumnReferences.ForgetDroppedAsync(connection, transaction, table, cancellationToken);
+                var droppedRelations = await RelationColumnReferences.DeleteDeclaredOnAsync(connection, transaction, column, cancellationToken);
 
                 // Soft delete metadata
                 await _repository.SoftDeleteColumnAsync(columnId, transaction, cancellationToken);
@@ -1266,7 +1277,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
                     {
                         ColumnId = columnId,
                         column.LogicalName,
-                        DroppedIndexes = droppedIndexes
+                        DroppedIndexes = droppedIndexes,
+                        DroppedRelations = droppedRelations
                     }
                 }, transaction, cancellationToken);
             }, cancellationToken);
@@ -1686,10 +1698,12 @@ public sealed class PostgresSchemaManager : ISchemaManager
 
         LogicalNameValidator.ValidateEntityName(junctionTableRequest.LogicalName, "Table");
         await EnsureTableNameFreeAsync(projectId, junctionTableName, cancellationToken);
+        var junctionTableId = Guid.NewGuid();
+        var junctionPhysicalName = await FreeTableNameAsync(projectId, junctionTableName, junctionTableId, cancellationToken);
 
         // The junction table is made on the caller's transaction, so nobody can see it -- and nothing is
         // left of it -- unless the relation that needs it is made.
-        var junctionTable = await ApplyTableAsync(PlanTable(junctionTableRequest, Guid.NewGuid()), connection, transaction, cancellationToken);
+        var junctionTable = await ApplyTableAsync(PlanTable(junctionTableRequest, junctionTableId, junctionPhysicalName), connection, transaction, cancellationToken);
 
         // Create unique composite index on (source_id, target_id) to prevent duplicates
         var junctionSourceCol = junctionTable.Columns.First(c => c.LogicalName == $"{sourceTable.LogicalName}_id");
@@ -1731,8 +1745,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
         var sourceTable = await _repository.GetTableByIdAsync(relation.SourceTableId, includeColumns: true, cancellationToken)
             ?? throw new TableNotFoundException(relation.SourceTableId.ToString());
 
-        var sourceColumn = sourceTable.Columns.FirstOrDefault(c => c.ColumnId == relation.SourceColumnId)
-            ?? throw new ColumnNotFoundException(sourceTable.LogicalName, relation.SourceColumnId.ToString());
+        // None when an earlier version deleted the column and left the relation: the foreign key went with the column.
+        var sourceColumn = sourceTable.Columns.FirstOrDefault(c => c.ColumnId == relation.SourceColumnId);
 
         // Acquire advisory lock
         await using var lockHandle = await _lockManager.AcquireDdlLockAsync(
@@ -1764,11 +1778,9 @@ public sealed class PostgresSchemaManager : ISchemaManager
                     Changes = new { junction.LogicalName }
                 }, transaction, cancellationToken);
             }
-            else
+            else if (sourceColumn is not null)
             {
-                var constraintName = $"fk_{sourceTable.PhysicalName}_{sourceColumn.PhysicalName}";
-                var dropFkSql = DdlBuilder.BuildDropForeignKey(sourceTable.PhysicalName, constraintName);
-                await connection.ExecuteAsync(new CommandDefinition(dropFkSql, transaction: transaction, cancellationToken: cancellationToken));
+                await RelationColumnReferences.DropForeignKeysAsync(connection, transaction, sourceTable, sourceColumn, relation, cancellationToken);
             }
 
             // Soft delete metadata

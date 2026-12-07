@@ -65,20 +65,23 @@ public interface ISchemaManager
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Renames a column (both logical and physical names).
-    /// Uses ALTER TABLE ... RENAME COLUMN instead of drop+add to preserve data.
+    /// Renames a column. Its logical name changes and its physical one, a stable identifier, does not; whatever names the
+    /// column follows it.
     /// </summary>
     Task<ColumnMetadata> RenameColumnAsync(
         RenameColumnRequest request,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Soft-deletes a column, and with it its own CHECK and every index over it or whose predicate reads it.
+    /// Soft-deletes a column, and with it its own CHECK, the relations declared on it, and every index over it or whose
+    /// predicate reads it.
     /// </summary>
     /// <exception cref="Exceptions.SchemaException">
     /// <c>COLUMN_USED_BY_CHECK</c>: another column's CHECK reads the column. <c>COLUMN_USED_BY_WEBHOOK</c>: a webhook
     /// filter names it. <c>COLUMN_USED_BY_FORMULA</c>: another column's formula names it. <c>COLUMN_USED_BY_POLICY</c>:
     /// a row-level security policy reads it. <c>COLUMN_USED_BY_VIEW</c>: a view reads it.
+    /// <c>COLUMN_USED_BY_LOOKUP</c>, <c>COLUMN_USED_BY_ROLLUP</c>: a lookup or rollup column needs it.
+    /// <c>COLUMN_USED_BY_RELATION</c>: a relation points at it.
     /// </exception>
     Task DeleteColumnAsync(
         Guid columnId,
