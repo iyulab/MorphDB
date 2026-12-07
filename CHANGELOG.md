@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.43.0
+
+A table can be renamed without breaking what reads it: lookups, rollups, views and waiting import or export jobs follow the
+rename, and a refused delete names what is in the way. **Breaking:** a lookup or a rollup stays with its target table, not
+with the table's name — see Changed. What an earlier version left with an old name is not repaired — see Fixed. Nothing
+changes for the deployment; a `0.42.x` client works against a `0.43.x` server.
 
 ### Changed
 
