@@ -13,6 +13,9 @@
   write the literal in the column's type (`done = true`, `code = '7'`), or drop the part. A text column can no longer
   be compared with an unquoted number: it was compared as a number only for values that read as one, and quoting the
   number compares text, which orders differently (`'10' < '9'`) — a column that holds numbers is declared as a number.
+- **Breaking: a webhook `filter` key that is no column of the table is refused.** Registering a webhook, or changing its
+  filter, with a misspelt key (or one in another case) was accepted, and the webhook was then never delivered. Both answer
+  `400 INVALID_WEBHOOK_FILTER`, naming the key. A filter stored by an earlier version is kept as it is.
 
 ### Fixed
 

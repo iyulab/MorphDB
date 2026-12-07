@@ -89,6 +89,11 @@ public sealed class WebhookController : ControllerBase
             return BadRequest(InvalidFilterResponse());
         }
 
+        if (WebhookFilterMatcher.UnknownKeys(request.Filter, table) is { Count: > 0 } unknown)
+        {
+            return BadRequest(UnknownFilterKeysResponse(table, unknown));
+        }
+
         var events = request.Events?.Select(ParseEvent).ToList() ?? [WebhookEvent.Insert, WebhookEvent.Update, WebhookEvent.Delete];
 
         var createRequest = new CreateWebhookRequest
@@ -183,6 +188,13 @@ public sealed class WebhookController : ControllerBase
         if (!WebhookFilterMatcher.IsSupported(request.Filter))
         {
             return BadRequest(InvalidFilterResponse());
+        }
+
+        if (request.Filter is not null
+            && await _schemaManager.GetTableByIdAsync(existing.TableId, cancellationToken) is { } table
+            && WebhookFilterMatcher.UnknownKeys(request.Filter, table) is { Count: > 0 } unknown)
+        {
+            return BadRequest(UnknownFilterKeysResponse(table, unknown));
         }
 
         var updateRequest = new UpdateWebhookRequest
@@ -302,6 +314,17 @@ public sealed class WebhookController : ControllerBase
             Error = "InvalidWebhookFilter",
             Message = "'filter' supports flat, AND-combined scalar-literal equality only " +
                 "(e.g. {\"status\": \"completed\"}) — an object or array value is not supported.",
+            Code = "INVALID_WEBHOOK_FILTER"
+        };
+    }
+
+    private static ErrorResponse UnknownFilterKeysResponse(TableMetadata table, IReadOnlyList<string> keys)
+    {
+        return new ErrorResponse
+        {
+            Error = "InvalidWebhookFilter",
+            Message = $"'filter' names what is not a column of table '{table.LogicalName}': "
+                + $"{string.Join(", ", keys.Select(k => $"'{k}'"))}. A key is a column's name, exactly as declared.",
             Code = "INVALID_WEBHOOK_FILTER"
         };
     }

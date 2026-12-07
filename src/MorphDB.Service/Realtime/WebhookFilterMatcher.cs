@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using MorphDB.Core.Infrastructure;
+using MorphDB.Core.Models;
 
 namespace MorphDB.Service.Realtime;
 
@@ -67,6 +68,16 @@ internal static class WebhookFilterMatcher
 
         return true;
     }
+
+    /// <summary>
+    /// The keys of a supported <paramref name="filter"/> that name no column a row of <paramref name="table"/> is read with.
+    /// A key is matched exactly, as <see cref="Matches"/> looks it up, so such a filter would never match.
+    /// </summary>
+    public static IReadOnlyList<string> UnknownKeys(JsonDocument? filter, TableMetadata table) =>
+        IsAbsent(filter)
+            ? []
+            : [.. filter.RootElement.EnumerateObject().Select(p => p.Name)
+                .Except(table.ExposedColumns().Select(c => c.LogicalName), StringComparer.Ordinal)];
 
     /// <summary>
     /// True when there is effectively no filter. ASP.NET Core model binding turns a request body's

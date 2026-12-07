@@ -1,11 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Dapper;
 using Microsoft.Extensions.DependencyInjection;
 using MorphDB.Core.Abstractions;
 using MorphDB.Core.Models;
 using MorphDB.Service.Models.Api;
 using MorphDB.Tests.Fixtures;
+using Npgsql;
 
 namespace MorphDB.Tests.Integration.Api;
 
@@ -75,7 +77,14 @@ public class WebhookFilterColumnContractTests
     {
         var table = await CreateTableAsync("hookdup");
         var name = $"hookdup_{Guid.NewGuid():N}"[..30];
-        var hook = await RegisterAsync(table, """{"status": "open", "state": "x"}""", name);
+        var hook = await RegisterAsync(table, """{"status": "open"}""", name);
+
+        // A filter with a key that is no column is refused today; an earlier version stored one.
+        await using (var connection = new NpgsqlConnection(_fixture.Postgres.ConnectionString))
+        {
+            (await connection.ExecuteAsync(
+                """UPDATE morphdb._morph_webhooks SET filter = '{"status": "open", "state": "x"}' WHERE webhook_id = @hook""", new { hook })).Should().Be(1);
+        }
 
         var refused = await PatchAsync(table, "status", "state");
         var text = await refused.Content.ReadAsStringAsync(Ct);
@@ -105,6 +114,33 @@ public class WebhookFilterColumnContractTests
         (await _client.PatchAsJsonAsync($"/api/webhooks/{hook}", new { filter = new { } }, Ct)).EnsureSuccessStatusCode();
         (await _client.DeleteAsync($"/api/schema/tables/{table}/columns/status", Ct)).StatusCode
             .Should().Be(HttpStatusCode.NoContent, "once the filter no longer names it");
+    }
+
+    /// <summary>A row without a key its filter names never matches, so a misspelt key is refused rather than never delivered.</summary>
+    [Theory]
+    [InlineData("statsu")]
+    [InlineData("Status")]
+    [InlineData("project_id")]
+    public async Task A_filter_key_that_is_no_column_is_refused_when_registered_and_when_changed(string key)
+    {
+        var table = await CreateTableAsync("hookkey");
+        async Task ShouldBeRefusedAsync(HttpResponseMessage response)
+        {
+            var text = await response.Content.ReadAsStringAsync(Ct);
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, text);
+            var error = JsonElement.Parse(text);
+            error.GetProperty("code").GetString().Should().Be("INVALID_WEBHOOK_FILTER");
+            error.GetProperty("message").GetString().Should().Contain($"'{key}'").And.NotContain("'note'");
+        }
+
+        var filter = new Dictionary<string, object?> { ["note"] = "n", [key] = "open" };
+        await ShouldBeRefusedAsync(await _client.PostAsJsonAsync(
+            "/api/webhooks", new { name = "hookkey", table, url = "https://example.invalid/webhook", filter }, Ct));
+
+        var hook = await RegisterAsync(table, """{"status":"open","_version":1}""");
+        await ShouldBeRefusedAsync(await _client.PatchAsJsonAsync($"/api/webhooks/{hook}", new { filter }, Ct));
+        (await FilterOfAsync(hook)).Should().Contain("status");
+        (await _client.PatchAsJsonAsync($"/api/webhooks/{hook}", new { filter = new { note = "n" } }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     private async Task<string> CreateTableAsync(string prefix)

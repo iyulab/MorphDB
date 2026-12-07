@@ -996,7 +996,8 @@ Read it back later and it is gone — only the id and role are recorded, the sam
 syntax and no nesting; registering a `filter` whose value is an object or array is rejected with
 `400 INVALID_WEBHOOK_FILTER`. A `filter` never matches a `delete` event — a delete carries no row
 data to compare against, so a webhook that needs to see deletions must subscribe without a filter
-on that event. A key names a column by its logical name, exactly: **Since 0.42.0** renaming a column rewrites the key
+on that event. A key names a column by its logical name, exactly: **Since 0.42.0** a key that is no column of the table is
+refused with `400 INVALID_WEBHOOK_FILTER`, naming it, when the webhook is registered or its filter changed; renaming a column rewrites the key
 in every filter of the table that names it, a paused webhook's too, and a rename to a name such a filter
 already has as another key is refused with `400 COLUMN_USED_BY_WEBHOOK`. Deleting a column a filter
 names is refused the same way, naming the webhook — change its filter or delete it first.
@@ -2059,7 +2060,7 @@ both.
 | 400 | `UNKNOWN_COLUMN` | A write named a column the table does not declare (see `?ignoreUnknown=true`) — answered whenever undeclared fields are the only thing wrong with the write |
 | 400 | `COLUMN_NOT_FOUND` | A query referenced a column the table does not have |
 | 400 | `INVALID_FILTER` | A malformed `filter` expression, or an unknown filter operator |
-| 400 | `INVALID_WEBHOOK_FILTER` | A webhook `filter` value that is not a scalar literal — object and array values are not supported (see [Webhook](#webhook)) |
+| 400 | `INVALID_WEBHOOK_FILTER` | A webhook `filter` value that is not a scalar literal — object and array values are not supported — or, **Since 0.42.0**, a key that is no column of the table (see [Webhook](#webhook)) |
 | 400 | `INVALID_WEBHOOK_URL` | A webhook `url` that is not an absolute `http` or `https` URL without credentials, or whose host is not in `Webhooks__AllowedHosts` (see [Webhook](#webhook)) |
 | 400 | `INVALID_ARGUMENT` | A malformed value elsewhere in the request (e.g. an unknown column type — the message lists the supported set); a query parameter the route does not take (the message names it and lists the ones the route takes); or a conditional header (`If-Match`, `If-None-Match`, `If-Unmodified-Since`) on a request that changes something, other than the `If-Match` the single-row update and delete evaluate |
 | 400 | `MISSING_PROJECT` | The request did not say which project it applies to — send `X-Project-Id` |
