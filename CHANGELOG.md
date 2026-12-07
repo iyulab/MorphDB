@@ -27,6 +27,8 @@
 - A lookup or a rollup declared at the moment its target, or a column of it, was renamed could be stored with the old name.
 - An import or export job still waiting when its table was renamed failed, or ran on another table made under the old name.
   It is carried out on the table it was requested for.
+- The compose file's `tools` profile did not start: pgAdmin refuses a sign-in address under `.local`. It is now
+  `admin@example.com`, on pgAdmin 9.19.
 
 ## 0.42.0
 
