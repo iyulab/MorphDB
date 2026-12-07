@@ -372,12 +372,11 @@ public class SchemaChangeAtomicityTests
     }
 
     [Fact]
-    public async Task A_column_whose_rename_cannot_be_logged_keeps_its_physical_name_and_can_be_renamed_again()
+    public async Task A_column_renamed_through_the_library_keeps_its_physical_name_whether_or_not_the_rename_is_logged()
     {
         var ct = TestContext.Current.CancellationToken;
         var table = await CreateTableAsync(SchemaManager(), Guid.NewGuid(), ct);
         var qty = table.Columns.Single(c => c.LogicalName == "qty");
-        var renamedPhysical = _hasher.GenerateColumnName(table.TableId, "amount");
         var request = new RenameColumnRequest
         {
             ColumnId = qty.ColumnId,
@@ -389,12 +388,12 @@ public class SchemaChangeAtomicityTests
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("change log is down");
 
         (await PhysicalColumnsAsync(table.PhysicalName, qty.PhysicalName, ct)).Should().Be(1, "a rename that did not happen leaves the column under its name");
-        (await PhysicalColumnsAsync(table.PhysicalName, renamedPhysical, ct)).Should().Be(0);
         (await Repository().GetColumnByIdAsync(qty.ColumnId, ct))!.LogicalName.Should().Be("qty");
 
         var renamed = await SchemaManager().RenameColumnAsync(request, ct);
         renamed.LogicalName.Should().Be("amount");
-        (await PhysicalColumnsAsync(table.PhysicalName, renamedPhysical, ct)).Should().Be(1);
+        renamed.PhysicalName.Should().Be(qty.PhysicalName);
+        (await PhysicalColumnsAsync(table.PhysicalName, qty.PhysicalName, ct)).Should().Be(1);
     }
 
     [Fact]

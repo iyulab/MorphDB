@@ -528,13 +528,11 @@ public class NativePolicyProjectionTests
     }
 
     /// <summary>
-    /// <c>RenameColumnAsync</c> renames the physical column as well. PostgreSQL's policy follows the
-    /// column through that, so no caller reads anything else at any point; the native policy's name
-    /// carries a hash of the physical expression, so the next reconcile replaces that one policy
-    /// with one of the same meaning under its new name, and the one after finds nothing to do.
+    /// <c>RenameColumnAsync</c> leaves the physical column as it is, so the policy PostgreSQL holds is still the stored
+    /// policy's: no caller reads anything else at any point, and a reconcile finds nothing to do.
     /// </summary>
     [Fact]
-    public async Task Renaming_the_physical_column_too_leaves_every_caller_reading_what_it_read()
+    public async Task Renaming_a_column_through_the_library_leaves_every_caller_reading_what_it_read()
     {
         var (table, a) = await CreateTwoOwnersAsync();
         var policy = await _rls.CreatePolicyAsync(table, "owner = {{user_id}} AND title <> 'owner'");
@@ -551,21 +549,12 @@ public class NativePolicyProjectionTests
         }, TestContext.Current.CancellationToken);
 
         var renamed = await CurrentAsync(table);
-        renamed.Columns.Single(c => c.LogicalName == "holder").PhysicalName.Should().NotBe(owner.PhysicalName);
+        renamed.Columns.Single(c => c.LogicalName == "holder").PhysicalName.Should().Be(owner.PhysicalName);
         (await StoredExpressionAsync(table, policy.Id)).Should().Be("holder = {{user_id}} AND title <> 'owner'");
 
-        // Before anything is reconciled: the policy PostgreSQL holds went with the column.
         (await _rls.NativeStateAsync(renamed)).Names.Should().Equal(before.Names);
         (await VisibleToEachCallerAsync(renamed)).Should().Equal(visible);
-
-        // The reconcile that follows creates the policy under its new name and drops the old one.
         var projector = new NativePolicyProjector(_fixture.Connections, _rls.Metadata, NullLogger.Instance);
-        (await projector.ReconcileAsync(renamed, TestContext.Current.CancellationToken)).Should().Be(2);
-        var after = await _rls.NativeStateAsync(renamed);
-        after.Names.Should().HaveCount(2).And.Contain(NativePolicyProjector.AllowPolicyName);
-        after.Names.Should().ContainSingle(n => n.StartsWith($"morphdb_p_{policy.Id:N}_", StringComparison.Ordinal))
-            .Which.Should().NotBe(before.Names.Single(n => n.StartsWith("morphdb_p_", StringComparison.Ordinal)));
-        (await VisibleToEachCallerAsync(renamed)).Should().Equal(visible);
         (await projector.ReconcileAsync(renamed, TestContext.Current.CancellationToken)).Should().Be(0);
 
         await _rls.Policies.UpdatePolicyAsync(

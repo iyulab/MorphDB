@@ -372,16 +372,6 @@ public class DdlBuilderTests
     }
 
     [Fact]
-    public void BuildRenameColumn_ShouldGenerateValidSql()
-    {
-        // Act
-        var sql = DdlBuilder.BuildRenameColumn("t_users", "old_name", "new_name");
-
-        // Assert
-        sql.Should().Be("ALTER TABLE \"t_users\" RENAME COLUMN \"old_name\" TO \"new_name\"");
-    }
-
-    [Fact]
     public void BuildRenameTable_ShouldGenerateValidSql()
     {
         // Act
