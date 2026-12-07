@@ -75,6 +75,9 @@ public sealed class PostgresSchemaManager : ISchemaManager
 
         await EnsureTableNameFreeAsync(request.ProjectId, request.LogicalName, cancellationToken);
 
+        await using var targetLocks = await LockWithTargetsAsync(
+            request.ProjectId, [], request.Columns.Select(c => (c.LookupConfig, c.RollupConfig)), cancellationToken);
+
         var plan = PlanTable(request, tableId, await FreeTableNameAsync(request.ProjectId, request.LogicalName, tableId, cancellationToken));
         return await InUnitAsync(
             (connection, transaction) => ApplyTableAsync(plan, connection, transaction, cancellationToken),
@@ -97,6 +100,27 @@ public sealed class PostgresSchemaManager : ISchemaManager
                 throw new DuplicateNameException("Column", column.LogicalName);
             }
         }
+    }
+
+    /// <summary>
+    /// The DDL locks of <paramref name="tableIds"/> and of the tables the lookups and rollups given read, held until they are
+    /// stored: a target, or a column of it, renamed between a declaration being checked and being stored would leave the
+    /// declaration with the old name. A target that is not there has nothing to lock.
+    /// </summary>
+    private async Task<TableDdlLocks> LockWithTargetsAsync(
+        Guid projectId,
+        IEnumerable<Guid> tableIds,
+        IEnumerable<(LookupColumnConfig? Lookup, RollupColumnConfig? Rollup)> derived,
+        CancellationToken cancellationToken)
+    {
+        var tables = tableIds.ToList();
+        foreach (var name in derived.SelectMany(d => (string?[])[d.Lookup?.TargetTable, d.Rollup?.TargetTable]).OfType<string>().Distinct(StringComparer.Ordinal))
+        {
+            if (await _repository.GetTableByNameAsync(projectId, name, cancellationToken: cancellationToken) is { } target)
+                tables.Add(target.TableId);
+        }
+
+        return await TableDdlLocks.AcquireAsync(_lockManager, tables, _options.LockTimeout, cancellationToken);
     }
 
     private async Task EnsureTableNameFreeAsync(Guid projectId, string logicalName, CancellationToken cancellationToken)
@@ -506,6 +530,10 @@ public sealed class PostgresSchemaManager : ISchemaManager
             throw new SchemaVersionConflictException(request.ExpectedVersion, currentVersion);
         }
 
+        // As it is now: a rename ahead of this one has given the table, or a column of it, another name.
+        table = await _repository.GetTableByIdAsync(request.TableId, includeColumns: true, cancellationToken)
+            ?? throw new TableNotFoundException(request.TableId.ToString());
+
         // Validate new name if provided
         if (request.LogicalName is not null)
         {
@@ -521,9 +549,12 @@ public sealed class PostgresSchemaManager : ISchemaManager
 
         var newVersion = currentVersion + 1;
 
-        // The new name and the log entry are one change.
-        await InUnitAsync(async (_, transaction) =>
+        // The new name, every lookup, rollup and view that names the table, and the log entry are one change.
+        await InUnitAsync(async (connection, transaction) =>
         {
+            if (request.LogicalName is not null && request.LogicalName != table.LogicalName)
+                await TableReferences.RenameAsync(connection, transaction, table, request.LogicalName, cancellationToken);
+
             await _repository.UpdateTableAsync(request.TableId, request.LogicalName, newVersion, transaction, cancellationToken);
 
             // Log change
@@ -558,43 +589,40 @@ public sealed class PostgresSchemaManager : ISchemaManager
 
         var currentVersion = await _repository.GetCurrentVersionAsync(tableId, cancellationToken: cancellationToken);
 
-        // The physical table, the table's description and the log entry are one change: a table whose
-        // deletion cannot be written down is still there.
-        await InUnitAsync(async (connection, transaction) =>
+        try
         {
-            var dropTableSql = DdlBuilder.BuildDropTable(table.PhysicalName);
-            try
+            // The physical table, the table's description and the log entry are one change: a table whose
+            // deletion cannot be written down is still there.
+            await InUnitAsync(async (connection, transaction) =>
             {
+                var dropTableSql = DdlBuilder.BuildDropTable(table.PhysicalName);
                 await connection.ExecuteAsync(new CommandDefinition(dropTableSql, transaction: transaction, cancellationToken: cancellationToken));
-            }
-            catch (PostgresException pg) when (pg.SqlState == PostgresErrorCodes.DependentObjectsStillExist)
-            {
-                // A relation pointing at this table is a foreign key on the other table, and the DROP
-                // carries no CASCADE — deliberately, since tearing down another table's constraint is
-                // not something a delete of this one should decide. The caller has to remove the
-                // relation first, and needs to be told so: left alone this escaped as an opaque 500
-                // naming a physical table they are not supposed to know exists.
-                throw new SchemaException(
-                    "TABLE_HAS_DEPENDENTS",
-                    $"Table '{table.LogicalName}' cannot be deleted while other tables reference it. " +
-                    "Delete the relations that target it first.");
-            }
 
-            // Soft delete metadata
-            await _repository.SoftDeleteTableAsync(tableId, transaction, cancellationToken);
+                // Soft delete metadata
+                await _repository.SoftDeleteTableAsync(tableId, transaction, cancellationToken);
 
-            // Log change
-            await _changeLogger.LogChangeAsync(new SchemaChangeEntry
-            {
-                TableId = tableId,
-                Operation = SchemaOperation.DeleteTable,
-                SchemaVersion = currentVersion,
-                Changes = new
+                // Log change
+                await _changeLogger.LogChangeAsync(new SchemaChangeEntry
                 {
-                    LogicalName = table.LogicalName
-                }
-            }, transaction, cancellationToken);
-        }, cancellationToken);
+                    TableId = tableId,
+                    Operation = SchemaOperation.DeleteTable,
+                    SchemaVersion = currentVersion,
+                    Changes = new
+                    {
+                        LogicalName = table.LogicalName
+                    }
+                }, transaction, cancellationToken);
+            }, cancellationToken);
+        }
+        catch (PostgresException pg) when (pg.SqlState == PostgresErrorCodes.DependentObjectsStillExist)
+        {
+            // A relation pointing at this table is a foreign key on the other table, a view reads it, and the
+            // DROP carries no CASCADE — deliberately, since tearing down another table's constraint or a view
+            // is not something a delete of this one should decide. The caller removes them first, and is told which.
+            // (The failed change has been rolled back; they are read on a connection of their own.)
+            await using var connection = await _connections.OpenSystemAsync(cancellationToken);
+            throw await TableReferences.DeleteRefusalAsync(connection, table, cancellationToken);
+        }
     }
 
     #endregion
@@ -626,10 +654,8 @@ public sealed class PostgresSchemaManager : ISchemaManager
         }
 
         // Acquire advisory lock
-        await using var lockHandle = await _lockManager.AcquireDdlLockAsync(
-            $"table:{request.TableId}",
-            _options.LockTimeout,
-            cancellationToken);
+        await using var locks = await LockWithTargetsAsync(
+            table.ProjectId, [request.TableId], [(request.LookupConfig, request.RollupConfig)], cancellationToken);
 
         // What the first read saw may be out of date: a request ahead of this one for the same table commits
         // before the lock is let go. The name is checked again against the table as it is now, so a retry
@@ -1505,25 +1531,9 @@ public sealed class PostgresSchemaManager : ISchemaManager
         var enforceOnWrite = request.EnforceOnWrite ?? await GetDefaultEnforceOnWriteAsync(
             request.ProjectId, cancellationToken);
 
-        // Lock both tables, in one order whichever end each is — two requests relating the same pair
-        // in opposite directions would otherwise each hold one lock and wait for the other — and a
-        // table related to itself once: each lock is held by a connection of its own, so a second
-        // lock on the same table would wait for the first.
-        var (firstTable, secondTable) = request.SourceTableId.CompareTo(request.TargetTableId) <= 0
-            ? (request.SourceTableId, request.TargetTableId)
-            : (request.TargetTableId, request.SourceTableId);
-
-        await using var firstLock = await _lockManager.AcquireDdlLockAsync(
-            $"table:{firstTable}",
-            _options.LockTimeout,
-            cancellationToken);
-
-        await using var secondLock = secondTable == firstTable
-            ? null
-            : await _lockManager.AcquireDdlLockAsync(
-                $"table:{secondTable}",
-                _options.LockTimeout,
-                cancellationToken);
+        // Lock both tables: two requests may relate the same pair in opposite directions.
+        await using var locks = await TableDdlLocks.AcquireAsync(
+            _lockManager, [request.SourceTableId, request.TargetTableId], _options.LockTimeout, cancellationToken);
 
         // The foreign key's name follows its table and column, so a column carries one: a second enforced
         // relation on it would meet PostgreSQL's refusal of the name. Said here, under the locks, in the

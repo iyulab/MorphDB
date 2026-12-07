@@ -119,8 +119,8 @@ public sealed class CachingSchemaManagerDecorator : ISchemaManager
 
         var table = await _inner.UpdateTableAsync(request, cancellationToken);
 
-        // Invalidate old entries and cache new
-        await _cache.InvalidateTableAsync(request.TableId, cancellationToken);
+        // A rename is written into the lookups and rollups of other tables that name this one.
+        await InvalidateTablesNamingAsync(table, cancellationToken);
         if (existing is not null)
         {
             await _cache.InvalidateTableAsync(existing.ProjectId, existing.LogicalName, cancellationToken);
@@ -174,7 +174,7 @@ public sealed class CachingSchemaManagerDecorator : ISchemaManager
         CancellationToken cancellationToken = default)
     {
         var column = await _inner.UpdateColumnAsync(request, cancellationToken);
-        await InvalidateTablesNamingColumnsOfAsync(
+        await InvalidateTablesNamingAsync(
             await _inner.GetTableByIdAsync(column.TableId, cancellationToken), cancellationToken);
         return column;
     }
@@ -184,7 +184,7 @@ public sealed class CachingSchemaManagerDecorator : ISchemaManager
         CancellationToken cancellationToken = default)
     {
         var column = await _inner.RenameColumnAsync(request, cancellationToken);
-        await InvalidateTablesNamingColumnsOfAsync(
+        await InvalidateTablesNamingAsync(
             await _inner.GetTableByIdAsync(column.TableId, cancellationToken), cancellationToken);
         return column;
     }
@@ -197,7 +197,7 @@ public sealed class CachingSchemaManagerDecorator : ISchemaManager
         var table = await FindTableForColumnAsync(columnId, cancellationToken);
 
         await _inner.DeleteColumnAsync(columnId, cancellationToken);
-        await InvalidateTablesNamingColumnsOfAsync(table, cancellationToken);
+        await InvalidateTablesNamingAsync(table, cancellationToken);
     }
 
     public async Task<IndexMetadata> CreateIndexAsync(
@@ -285,10 +285,10 @@ public sealed class CachingSchemaManagerDecorator : ISchemaManager
     #region Cache Invalidation Helpers
 
     /// <summary>
-    /// Forgets every table of the project <paramref name="table"/> is in: a change of its column is written into the lookups
+    /// Forgets every table of the project <paramref name="table"/> is in: a change of its name or its column is written into the lookups
     /// and rollups of other tables that name it, and takes a relation off the table at its other end.
     /// </summary>
-    private async Task InvalidateTablesNamingColumnsOfAsync(TableMetadata? table, CancellationToken cancellationToken)
+    private async Task InvalidateTablesNamingAsync(TableMetadata? table, CancellationToken cancellationToken)
     {
         if (table is null)
             return;

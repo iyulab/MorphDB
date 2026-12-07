@@ -518,6 +518,11 @@ column cannot name the new one (it contains a dot), or when a view over the tabl
 else — a function in an expression, the alias of an aggregate it orders by. Deleting a column a view reads, or changing
 its type, is refused with the same code, naming the view: change or delete the view first.
 
+Since 0.43.0 a view follows a rename of a table it reads in the same way (an earlier release answers every later change of
+it with `404 TABLE_NOT_FOUND`). The rename is refused with `400 TABLE_USED_BY_VIEW` when the view writes the table's name before a
+column and the new name contains a dot, or when the view already writes the new name before a column for something else —
+the alias of another table it joins. Deleting a table a view reads is refused with `400 TABLE_HAS_DEPENDENTS`.
+
 `GET /api/views/{name}/data` takes `select`, `orderBy`, `skip` and `take`, and the conditions of a row list: repeat
 `filter` for more than one, every condition applies. A column the view does not have is refused with `400`, and so is
 a value that is not its column's type (`qty:eq:ten`), naming the column. A view is read through the policies of the
@@ -1242,7 +1247,7 @@ A job runs in the background, as the caller that requested it. On a table with a
 [row-level security policy](#row-level-security-policies), an export therefore carries the rows its
 requester may read — the rows `totalRows` counted when it was requested — and an import writes the
 rows its requester may write and lists each of the others in `errorDetails`. A job requested with
-the master secret is exempt from policies. The file an export stores is the table as its requester
+the master secret is exempt from policies. Since 0.43.0 a table renamed while a job waits is still the job's table. The file an export stores is the table as its requester
 sees it; a download serves that file as it was stored.
 
 **A job belongs to its project and to the caller that requested it.** Each route above that takes a
@@ -1351,6 +1356,10 @@ A lookup and a [rollup](#rollup-columns) follow a rename of any column they name
 target. A new name with a space or a comma is refused while one orders by the column, and so is deleting a column one
 needs: `400 COLUMN_USED_BY_LOOKUP` or `400 COLUMN_USED_BY_ROLLUP`, naming the column that carries it — delete that column
 first. With `whenTargetMissing` `null` or `empty` the target's columns can be deleted, and the column reads as that says.
+
+Since 0.43.0 both also follow a rename of the target table: they stay with the table, not with its name. After `t` is renamed to `t_old`
+and a new `t` is made, they read `t_old`. A target deleted and created again under its name is read as before. (In an
+earlier release they stay with the name, and a renamed target is a missing one.)
 
 ## Rollup columns
 
@@ -2067,7 +2076,8 @@ both.
 | 400 | `INVALID_PROJECT_ID` | `X-Project-Id` was sent but is not a GUID |
 | 400 | `INVALID_EXPRESSION` | A CHECK predicate, index predicate, policy expression, or a view's join condition or column expression that could escape the clause it is written into, or that PostgreSQL cannot resolve (a name that is no column of the base table or a joined table, a syntax error, operands of types the operator does not take, a value of the wrong type) — creating or changing a view, creating an index; the answer names the kind of refusal, not the database's text |
 | 400 | `DATA_EXCEPTION` | A value the database computes for the request raised a data error — a formula column or a view expression dividing by zero for some row, a number out of range. A read that meets such a row fails as a whole; the answer names the kind of error, not the database's text |
-| 400 | `TABLE_HAS_DEPENDENTS` | Deleting a table another table still references — delete those relations first |
+| 400 | `TABLE_HAS_DEPENDENTS` | Deleting a table a view reads or an enforced relation of another table points at — the answer names them; delete them first |
+| 400 | `TABLE_USED_BY_VIEW` | Since 0.43.0: renaming a table to a name a view that reads it cannot write before a column (it contains a dot) or already uses for something else — the answer names the view; change it first, or choose another name |
 | 400 | `COLUMN_USED_BY_POLICY` | Deleting or retyping a column a row-level security policy reads, or renaming or adding a column under a name a policy already uses for something else — change or delete the policy first |
 | 400 | `COLUMN_USED_BY_CHECK` | Deleting a column another column's CHECK reads, or renaming a column a CHECK reads to a name the CHECK grammar cannot read as a field (one with a space, `null`, a number, a keyword) — the answer names the CHECK and its column; change or clear the CHECK first, or choose another name |
 | 400 | `COLUMN_USED_BY_WEBHOOK` | Deleting a column a webhook `filter` names, or renaming such a column to a name the filter already has as another key — the answer names the webhook; change its filter or delete it first |

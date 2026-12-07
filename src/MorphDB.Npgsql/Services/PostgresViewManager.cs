@@ -726,14 +726,13 @@ public sealed class PostgresViewManager : IViewManager
     }
 
     /// <summary>
-    /// The DDL locks of the tables <paramref name="definition"/> reads, held until the view is committed: a column renamed
-    /// between the definition being translated and being stored would leave the view naming it by its old name. A
-    /// rename ahead of this one is seen by the translation, which then refuses the name; one behind it finds the view. Taken
-    /// in the order every change that locks several tables takes them.
+    /// The DDL locks of the tables <paramref name="definition"/> reads, held until the view is committed: a table or a column
+    /// renamed between the definition being translated and being stored would leave the view naming it by its old name. A
+    /// rename ahead of this one is seen by the translation, which then refuses the name; one behind it finds the view.
     /// </summary>
-    private async Task<IAsyncDisposable> LockTablesAsync(Guid projectId, ViewDefinition definition, CancellationToken cancellationToken)
+    private async Task<TableDdlLocks> LockTablesAsync(Guid projectId, ViewDefinition definition, CancellationToken cancellationToken)
     {
-        var tables = new SortedSet<Guid>();
+        var tables = new List<Guid>();
         foreach (var name in definition.Joins.Select(j => j.Table).Append(definition.BaseTable).Distinct(StringComparer.Ordinal))
         {
             // One that is not there is the translation's to refuse.
@@ -741,29 +740,7 @@ public sealed class PostgresViewManager : IViewManager
                 tables.Add(table.TableId);
         }
 
-        var locks = new TableLocks();
-        try
-        {
-            foreach (var tableId in tables)
-                locks.Held.Push(await _lockManager.AcquireDdlLockAsync($"table:{tableId}", _options.LockTimeout, cancellationToken));
-            return locks;
-        }
-        catch
-        {
-            await locks.DisposeAsync();
-            throw;
-        }
-    }
-
-    private sealed class TableLocks : IAsyncDisposable
-    {
-        public Stack<IAsyncDisposable> Held { get; } = new();
-
-        public async ValueTask DisposeAsync()
-        {
-            while (Held.TryPop(out var held))
-                await held.DisposeAsync();
-        }
+        return await TableDdlLocks.AcquireAsync(_lockManager, tables, _options.LockTimeout, cancellationToken);
     }
 
     private static List<ViewColumnMetadata> BuildViewColumns(Guid viewId, ViewDefinition definition)

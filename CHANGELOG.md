@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Breaking: a lookup or a rollup stays with its target table when the table is renamed.** It was bound to the name: after
+  `t` was renamed to `t_old` and a new `t` was made, it read the new `t`. It now reads `t_old`, as a view does. To put
+  another table in a target's place, delete the target and create it again under its name (with `whenTargetMissing` `null`
+  or `empty`), or declare the lookup or rollup again.
+
+### Fixed
+
+- Renaming a table left every lookup and rollup that reads it with the old name: each read of the table that carries one was
+  refused with `400 INVALID_EXPRESSION`, and one declared with `whenTargetMissing` `null` or `empty` read nothing, with no
+  error, from a target that was there. A rename now rewrites them in the same change. One already left with an old name is
+  not repaired: delete it and declare it again.
+- Renaming a table left the declaration of every view that reads it with the old name: the view still read, and every later
+  change of it answered `404 TABLE_NOT_FOUND`. A rename now rewrites the declaration, wherever it names the table. It is
+  refused with the new code `400 TABLE_USED_BY_VIEW` when a view writes the table's name before a column and the new name
+  contains a dot, or when a view that reads the table already writes the new name before a column for something else. A view
+  already left with an old name is not repaired: give it its declaration again with `PATCH`.
+- Deleting a table a view reads was refused with the advice to delete relations, whether or not there were any.
+  `TABLE_HAS_DEPENDENTS` now names the views that read the table and the relations that point at it.
+- A lookup or a rollup declared at the moment its target, or a column of it, was renamed could be stored with the old name.
+- An import or export job still waiting when its table was renamed failed, or ran on another table made under the old name.
+  It is carried out on the table it was requested for.
+
 ## 0.42.0
 
 A column can be renamed, retyped or deleted without silently breaking what reads it: CHECKs, webhook filters, formulas,

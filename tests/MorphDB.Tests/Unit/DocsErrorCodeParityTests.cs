@@ -35,7 +35,7 @@ public class DocsErrorCodeParityTests
         // Rate limiting — the middleware writes its own envelope when a project's quota is spent
         "RATE_LIMIT_EXCEEDED",
         // SchemaException codes with contract weight
-        "TABLE_HAS_DEPENDENTS", "INVALID_EXPRESSION", "COLUMN_USED_BY_POLICY", "COLUMN_USED_BY_CHECK", "COLUMN_USED_BY_WEBHOOK",
+        "TABLE_HAS_DEPENDENTS", "TABLE_USED_BY_VIEW", "INVALID_EXPRESSION", "COLUMN_USED_BY_POLICY", "COLUMN_USED_BY_CHECK", "COLUMN_USED_BY_WEBHOOK",
         "COLUMN_USED_BY_FORMULA", "COLUMN_USED_BY_VIEW", "COLUMN_USED_BY_LOOKUP",
         "COLUMN_USED_BY_ROLLUP", "COLUMN_USED_BY_RELATION",
         // SchemaException / ValidationException codes the schema routes pass through unchanged —

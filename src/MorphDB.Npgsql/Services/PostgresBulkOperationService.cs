@@ -753,8 +753,17 @@ public sealed class PostgresBulkOperationService : IBulkOperationService, IBulkJ
         await using var connection = await _connections.OpenSystemAsync(cancellationToken);
         var row = await connection.QuerySingleOrDefaultAsync<ImportJobRow>(sql, new { JobId = jobId });
 
-        return row is null ? null : MapToImportJob(row);
+        return row is null ? null : MapToImportJob(row with { table_name = await TableNameNowAsync(connection, row.table_id, row.table_name) });
     }
+
+    /// <summary>
+    /// The name the job's table has now. A job is carried out some time after it was requested, and the table it was
+    /// requested for may have been renamed since — and another made under the name it had.
+    /// </summary>
+    private static async Task<string> TableNameNowAsync(NpgsqlConnection connection, Guid tableId, string requestedAs) =>
+        await connection.ExecuteScalarAsync<string?>(
+            "SELECT logical_name FROM morphdb._morph_tables WHERE table_id = @tableId AND is_active = true", new { tableId })
+        ?? requestedAs;
 
     /// <summary>
     /// The job as stored, found by its id alone — for the two methods that carry a job out. Not for
@@ -771,7 +780,7 @@ public sealed class PostgresBulkOperationService : IBulkOperationService, IBulkJ
         await using var connection = await _connections.OpenSystemAsync(cancellationToken);
         var row = await connection.QuerySingleOrDefaultAsync<ExportJobRow>(sql, new { JobId = jobId });
 
-        return row is null ? null : MapToExportJob(row);
+        return row is null ? null : MapToExportJob(row with { table_name = await TableNameNowAsync(connection, row.table_id, row.table_name) });
     }
 
     public async Task<IReadOnlyList<BulkImportJob>> GetPendingImportJobsAsync(

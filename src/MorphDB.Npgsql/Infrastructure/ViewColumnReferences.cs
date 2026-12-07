@@ -38,26 +38,9 @@ internal static class ViewColumnReferences
         string to,
         CancellationToken cancellationToken)
     {
-        var views = await connection.QueryAsync<(Guid ViewId, string Name, string Definition)>(new CommandDefinition(
-            """
-            SELECT view_id, logical_name, definition::text
-            FROM morphdb._morph_views
-            WHERE project_id = @ProjectId AND is_active = true
-              AND (definition->>'BaseTable' = @Table
-                   OR definition->'Joins' @> jsonb_build_array(jsonb_build_object('Table', @Table::text)))
-            ORDER BY view_id
-            FOR UPDATE
-            """,
-            new { table.ProjectId, Table = table.LogicalName },
-            transaction,
-            cancellationToken: cancellationToken));
-
         var rewritten = new List<(Guid ViewId, ViewDefinition Definition)>();
-        foreach (var (viewId, name, json) in views)
+        foreach (var (viewId, name, definition) in await ReadDefinitionsAsync(connection, transaction, table, cancellationToken))
         {
-            if (JsonSerializer.Deserialize<ViewDefinition>(json) is not { } definition)
-                continue;
-
             if (UsesForSomethingElse(definition, table.LogicalName, to))
             {
                 throw new SchemaException(
@@ -83,7 +66,41 @@ internal static class ViewColumnReferences
         return rewritten;
     }
 
-    /// <summary>Writes the definitions <see cref="PlanRenameAsync"/> planned, on the transaction of the rename.</summary>
+    /// <summary>
+    /// The definition of every view of the project that reads <paramref name="table"/>, joined or as its base. The rows are
+    /// locked until the transaction ends.
+    /// </summary>
+    public static async Task<List<(Guid ViewId, string Name, ViewDefinition Definition)>> ReadDefinitionsAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        TableMetadata table,
+        CancellationToken cancellationToken)
+    {
+        var views = await connection.QueryAsync<(Guid ViewId, string Name, string Definition)>(new CommandDefinition(
+            """
+            SELECT view_id, logical_name, definition::text
+            FROM morphdb._morph_views
+            WHERE project_id = @ProjectId AND is_active = true
+              AND (definition->>'BaseTable' = @Table
+                   OR definition->'Joins' @> jsonb_build_array(jsonb_build_object('Table', @Table::text)))
+            ORDER BY view_id
+            FOR UPDATE
+            """,
+            new { table.ProjectId, Table = table.LogicalName },
+            transaction,
+            cancellationToken: cancellationToken));
+
+        var read = new List<(Guid ViewId, string Name, ViewDefinition Definition)>();
+        foreach (var (viewId, name, json) in views)
+        {
+            if (JsonSerializer.Deserialize<ViewDefinition>(json) is { } definition)
+                read.Add((viewId, name, definition));
+        }
+
+        return read;
+    }
+
+    /// <summary>Writes the definitions a rename planned, on the transaction of the rename.</summary>
     public static async Task WriteAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
@@ -121,29 +138,7 @@ internal static class ViewColumnReferences
         string change,
         CancellationToken cancellationToken)
     {
-        var views = (await connection.QueryAsync<string>(new CommandDefinition(
-            """
-            SELECT DISTINCT COALESCE(stored.logical_name, reader.relname::text)
-            FROM pg_depend dependency
-            INNER JOIN pg_rewrite rule
-                ON dependency.classid = 'pg_rewrite'::regclass
-               AND rule.oid = dependency.objid
-            INNER JOIN pg_class reader
-                ON reader.oid = rule.ev_class
-            INNER JOIN pg_attribute attribute
-                ON attribute.attrelid = dependency.refobjid
-               AND attribute.attnum = dependency.refobjsubid
-            LEFT JOIN morphdb._morph_views stored
-                ON stored.physical_name = reader.relname
-               AND stored.is_active = true
-            WHERE dependency.refclassid = 'pg_class'::regclass
-              AND dependency.refobjid = to_regclass(@Table)
-              AND attribute.attname = @Column
-            ORDER BY 1
-            """,
-            new { Table = DdlBuilder.QuoteIdentifier(table.PhysicalName), Column = column.PhysicalName },
-            cancellationToken: cancellationToken))).AsList();
-
+        var views = await ReadersAsync(connection, table, column, cancellationToken);
         return views.Count == 0
             ? null
             : new SchemaException(
@@ -152,6 +147,37 @@ internal static class ViewColumnReferences
                 + $"{(views.Count == 1 ? "view" : "views")} {string.Join(", ", views.Select(v => $"'{v}'"))}. "
                 + (views.Count == 1 ? "Change or delete the view first." : "Change or delete the views first."));
     }
+
+    /// <summary>
+    /// The views PostgreSQL's catalog has reading <paramref name="table"/> — or, given one, its <paramref name="column"/>.
+    /// </summary>
+    public static async Task<List<string>> ReadersAsync(
+        NpgsqlConnection connection,
+        TableMetadata table,
+        ColumnMetadata? column,
+        CancellationToken cancellationToken) =>
+        (await connection.QueryAsync<string>(new CommandDefinition(
+            """
+            SELECT DISTINCT COALESCE(stored.logical_name, reader.relname::text)
+            FROM pg_depend dependency
+            INNER JOIN pg_rewrite rule
+                ON dependency.classid = 'pg_rewrite'::regclass
+               AND rule.oid = dependency.objid
+            INNER JOIN pg_class reader
+                ON reader.oid = rule.ev_class
+            LEFT JOIN pg_attribute attribute
+                ON attribute.attrelid = dependency.refobjid
+               AND attribute.attnum = dependency.refobjsubid
+            LEFT JOIN morphdb._morph_views stored
+                ON stored.physical_name = reader.relname
+               AND stored.is_active = true
+            WHERE dependency.refclassid = 'pg_class'::regclass
+              AND dependency.refobjid = to_regclass(@Table)
+              AND (@Column::text IS NULL OR attribute.attname = @Column)
+            ORDER BY 1
+            """,
+            new { Table = DdlBuilder.QuoteIdentifier(table.PhysicalName), Column = column?.PhysicalName },
+            cancellationToken: cancellationToken))).AsList();
 
     /// <summary>
     /// <paramref name="definition"/> with every reference to the column <paramref name="from"/> of
@@ -191,43 +217,50 @@ internal static class ViewColumnReferences
             return token == qualified ? $"{SqlIdentifierRewriter.Written(table)}.{column}" : column;
         });
 
-        renamed = new ViewDefinition
+        renamed = Rewrite(definition, name => name, Name, Expression);
+        return found;
+    }
+
+    /// <summary>
+    /// <paramref name="definition"/> with each table it reads, each column reference and each expression written as the
+    /// functions given say. Aliases stay.
+    /// </summary>
+    internal static ViewDefinition Rewrite(
+        ViewDefinition definition, Func<string, string> table, Func<string, string> reference, Func<string, string> expression) => new()
         {
-            BaseTable = definition.BaseTable,
+            BaseTable = table(definition.BaseTable),
             Joins = [.. definition.Joins.Select(j => new ViewJoinSpec
             {
-                Table = j.Table,
+                Table = table(j.Table),
                 Alias = j.Alias,
                 JoinType = j.JoinType,
-                Condition = Expression(j.Condition),
+                Condition = expression(j.Condition),
             })],
             Columns = [.. definition.Columns.Select(c => new ViewColumnSpec
             {
-                Source = string.IsNullOrEmpty(c.Source) ? c.Source : Name(c.Source),
-                Expression = string.IsNullOrEmpty(c.Expression) ? c.Expression : Expression(c.Expression),
+                Source = string.IsNullOrEmpty(c.Source) ? c.Source : reference(c.Source),
+                Expression = string.IsNullOrEmpty(c.Expression) ? c.Expression : expression(c.Expression),
                 Alias = c.Alias,
                 DataType = c.DataType,
                 Aggregation = c.Aggregation,
             })],
             Filters = [.. definition.Filters.Select(f => new ViewFilterSpec
             {
-                Field = Name(f.Field),
+                Field = reference(f.Field),
                 Operator = f.Operator,
                 Value = f.Value,
                 LogicalOp = f.LogicalOp,
             })],
-            GroupBy = [.. definition.GroupBy.Select(Name)],
+            GroupBy = [.. definition.GroupBy.Select(reference)],
             OrderBy = [.. definition.OrderBy.Select(o => new ViewOrderSpec
             {
-                Column = Name(o.Column),
+                Column = reference(o.Column),
                 Descending = o.Descending,
                 NullOrdering = o.NullOrdering,
             })],
             Limit = definition.Limit,
             Distinct = definition.Distinct,
         };
-        return found;
-    }
 
     /// <summary>
     /// Whether <paramref name="definition"/> uses <paramref name="name"/>, which is no column of <paramref name="table"/> yet,

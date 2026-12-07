@@ -37,8 +37,11 @@ public interface ISchemaManager
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Updates table metadata (logical name, descriptor).
+    /// Updates table metadata (logical name). Every lookup, rollup and view that names the table follows a new name.
     /// </summary>
+    /// <exception cref="MorphDB.Core.Exceptions.SchemaException">
+    /// <c>TABLE_USED_BY_VIEW</c>: a view that reads the table cannot name it by the new name, or already uses that name.
+    /// </exception>
     Task<TableMetadata> UpdateTableAsync(
         UpdateTableRequest request,
         CancellationToken cancellationToken = default);
