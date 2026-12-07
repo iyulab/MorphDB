@@ -362,19 +362,6 @@ public static class DdlBuilder
     }
 
     /// <summary>
-    /// Builds an ALTER TABLE RENAME TO statement.
-    /// Note: This only changes the table name within the same schema.
-    /// </summary>
-    public static string BuildRenameTable(
-        string oldPhysicalName,
-        string newPhysicalName,
-        string? schema = null)
-    {
-        var qualifiedName = QualifyName(oldPhysicalName, schema);
-        return $"ALTER TABLE {qualifiedName} RENAME TO {QuoteIdentifier(newPhysicalName)}";
-    }
-
-    /// <summary>
     /// Builds an ALTER TABLE SET SCHEMA statement to move a table between schemas.
     /// </summary>
     public static string BuildMoveTableToSchema(

@@ -372,16 +372,6 @@ public class DdlBuilderTests
     }
 
     [Fact]
-    public void BuildRenameTable_ShouldGenerateValidSql()
-    {
-        // Act
-        var sql = DdlBuilder.BuildRenameTable("old_table", "new_table");
-
-        // Assert
-        sql.Should().Be("ALTER TABLE \"old_table\" RENAME TO \"new_table\"");
-    }
-
-    [Fact]
     public void QuoteIdentifier_ShouldEscapeDoubleQuotes()
     {
         // Arrange - table name with double quote
