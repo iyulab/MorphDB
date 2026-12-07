@@ -2,9 +2,9 @@
 
 > **This document describes `main`, which is ahead of what you can run.** Anything here the
 > published image does not serve yet carries a **Since x.y.z** marker naming the release that will
-> bring it. Everything else is in the published version, **0.41.0** — the one the README pins.
+> bring it. Everything else is in the published version, **0.42.0** — the one the README pins.
 > To read the reference for a release rather than for `main`, open this file at its tag:
-> `docs/API.md` at `v0.41.0`.
+> `docs/API.md` at `v0.42.0`.
 >
 > The marker is one-directional by nature: it can say that a documented behaviour is unreleased,
 > and no check can find a behaviour someone forgot to mark. What is held is that a marker names a
@@ -159,7 +159,7 @@ on it, so changing the project default later leaves existing relations as they a
 constraint was decided at the same moment, and a relation cannot start claiming enforcement that
 nothing behind it holds.
 
-**Since 0.42.0** a relation goes with the column it is declared on: deleting `sourceColumn` deletes it. The column it points
+A relation goes with the column it is declared on: deleting `sourceColumn` deletes it (a release before 0.42.0 leaves it listed). The column it points
 at stays while it does: deleting `targetColumn`, either end of a `many-to-many` relation, or making `targetColumn` no longer
 unique under an enforcing relation is refused with `400 COLUMN_USED_BY_RELATION`, naming the relation.
 
@@ -511,8 +511,8 @@ are the view's own and always apply; `joins`, `orderBy`, `limit`, `distinct`, `m
 group) selects every column of its base table by the name the table's own reads use, with `_id`, `_created_at` and
 `_updated_at` — never the table's physical names; columns of a joined table are named explicitly.
 
-A view reads a column through a rename, under the alias it had. **Since 0.42.0** the rename also rewrites the view's
-declaration wherever it names the column, so the view can be changed afterwards (an earlier release refused every later
+A view reads a column through a rename, under the alias it had. The rename also rewrites the view's
+declaration wherever it names the column, so the view can be changed afterwards (a release before 0.42.0 refuses every later
 change of it with `400 INVALID_EXPRESSION`). A rename is refused with `400 COLUMN_USED_BY_VIEW` when a view that names the
 column cannot name the new one (it contains a dot), or when a view over the table already uses the new name for something
 else — a function in an expression, the alias of an aggregate it orders by. Deleting a column a view reads, or changing
@@ -996,7 +996,7 @@ Read it back later and it is gone — only the id and role are recorded, the sam
 syntax and no nesting; registering a `filter` whose value is an object or array is rejected with
 `400 INVALID_WEBHOOK_FILTER`. A `filter` never matches a `delete` event — a delete carries no row
 data to compare against, so a webhook that needs to see deletions must subscribe without a filter
-on that event. A key names a column by its logical name, exactly: **Since 0.42.0** a key that is no column of the table is
+on that event. A key names a column by its logical name, exactly: a key that is no column of the table is
 refused with `400 INVALID_WEBHOOK_FILTER`, naming it, when the webhook is registered or its filter changed; renaming a column rewrites the key
 in every filter of the table that names it, a paused webhook's too, and a rename to a name such a filter
 already has as another key is refused with `400 COLUMN_USED_BY_WEBHOOK`. Deleting a column a filter
@@ -1150,7 +1150,7 @@ was written with, and `=` is equality, not closeness; a date or a time is compar
 or the row stores it; text is compared as text (ordinally), so `code = '007'` does not hold for `7`. A literal is read
 in the invariant culture. A pattern (`MATCHES`) reads the text a value was written as, and two sides the column's type
 cannot compare are compared as that text; where one of them did not come as text (a boolean column compared with a
-number, a pattern on a number) the comparison passes. **Since 0.42.0** such a CHECK is refused when it is declared
+number, a pattern on a number) the comparison passes. Such a CHECK is refused when it is declared
 (see [Expression fields](#expression-fields)); one stored by an earlier version is kept and still passes those values.
 
 ### Auto-Apply Options
@@ -1294,7 +1294,7 @@ All fields except `version` are optional. Only provided fields are changed.
 | `type` | New data type (safe type widening only: integer→biginteger→decimal, *→text) |
 | `nullable` | Whether the column allows null |
 | `unique` | Whether the column has a unique constraint (physical DDL) |
-| `check` | Check expression (virtual constraint) — see [Expression fields](#expression-fields). A blank `check` (`""` or spaces) clears the column's CHECK; a change without `check` keeps it — **Since 0.42.0** including one that changes `type` |
+| `check` | Check expression (virtual constraint) — see [Expression fields](#expression-fields). A blank `check` (`""` or spaces) clears the column's CHECK; a change without `check` keeps it, including one that changes `type` (a release before 0.42.0 deletes it then) |
 | `default` | Default value — see [Expression fields](#expression-fields) |
 | `version` | Expected schema version for optimistic concurrency |
 
@@ -1309,8 +1309,8 @@ error code, not applied.
 | Field | Accepted | Rejected (`400`) |
 |-------|----------|------------------|
 | `default` | A literal (`0`, `pending`, `O'Brien` — quoted for you), or one of `gen_random_uuid()`, `now()`, `transaction_timestamp()`, `statement_timestamp()`, `clock_timestamp()` | Any other value containing parentheses → `INVALID_DEFAULT`. A default for an `integer`, `biginteger`, `decimal` or `boolean` column that is not a value of that type — for `decimal`, also a number with more digits than the column's values hold — → `INVALID_DEFAULT`: such a default is written into the column's definition unquoted. Notably `uuid_generate_v4()`: it needs the `uuid-ossp` extension, which managed PostgreSQL does not grant. Use `gen_random_uuid()`. |
-| `check` | The CHECK grammar: `<field> <op> <value>` or `<field> <op> <field>` (op: `>` `>=` `<` `<=` `=` `==` `!=` `<>`; value: a `'quoted string'`, number, `true`/`false`; **Since 0.42.0** not `null`), `<field> MATCHES '<regex>'`, combined with `AND`/`OR` and parentheses — `age >= 0 AND age <= 150`, `status = 'a)b'`, `email MATCHES '^[^@]+@[^@]+$'` | Anything else — SQL functions, `IN`, `BETWEEN`, the `~` operator (use `MATCHES`) → `INVALID_ARGUMENT` listing the supported forms. A field the table does not have is refused the same way, naming the field: a misspelt name would be stored and never constrain anything. A field names its column in any case (`LOW` is `low`); **Since 0.42.0** a write holds such a CHECK too, where an earlier release let every value through. **Since 0.42.0** also refused is a part that lets values through unchecked: a literal the column's type cannot read (`done = 1` on a boolean, `qty > 'abc'` on a number, an unquoted number or word on text — quote it), a comparison with `null`, two columns whose types are not compared as values (a date with an integer; numbers with numbers, dates with date-times, and text with text are), `MATCHES` on a column that is not text, and a pattern that is not a regular expression. The same gate applies when a table is created, a column is added and a column is changed — and a change of a column's type is refused when a CHECK that stays (its own, or another column's that names it) could no longer hold. **Since 0.42.0** renaming a column rewrites every CHECK of the table that reads it — its own and other columns' — to the new name in the same step (the name as a field only: a quoted literal or a pattern that reads the same is left alone); a name a CHECK cannot read as a field (a space, `null`, a number, a keyword) is refused with `400 COLUMN_USED_BY_CHECK` while a CHECK reads the column. Deleting a column takes its own CHECK with it; **Since 0.42.0** deleting a column another column's CHECK reads (`low` under `high >= low`) is refused with `400 COLUMN_USED_BY_CHECK`, naming the CHECK and the column that carries it — change or clear that CHECK first |
-| index `where` | Any predicate that stays within itself — `age >= 0`, `status = 'a)b'`. An index follows a column through a rename, and deleting a column deletes every index over it or whose `where` reads it; **Since 0.42.0** the table lists its indexes accordingly | Unbalanced parentheses or quotes, a statement separator, or a comment → `INVALID_EXPRESSION` |
+| `check` | The CHECK grammar: `<field> <op> <value>` or `<field> <op> <field>` (op: `>` `>=` `<` `<=` `=` `==` `!=` `<>`; value: a `'quoted string'`, number, `true`/`false`; not `null`), `<field> MATCHES '<regex>'`, combined with `AND`/`OR` and parentheses — `age >= 0 AND age <= 150`, `status = 'a)b'`, `email MATCHES '^[^@]+@[^@]+$'` | Anything else — SQL functions, `IN`, `BETWEEN`, the `~` operator (use `MATCHES`) → `INVALID_ARGUMENT` listing the supported forms. A field the table does not have is refused the same way, naming the field: a misspelt name would be stored and never constrain anything. A field names its column in any case (`LOW` is `low`); a write holds such a CHECK too, where a release before 0.42.0 lets every value through. Also refused is a part that lets values through unchecked: a literal the column's type cannot read (`done = 1` on a boolean, `qty > 'abc'` on a number, an unquoted number or word on text — quote it), a comparison with `null`, two columns whose types are not compared as values (a date with an integer; numbers with numbers, dates with date-times, and text with text are), `MATCHES` on a column that is not text, and a pattern that is not a regular expression. The same gate applies when a table is created, a column is added and a column is changed — and a change of a column's type is refused when a CHECK that stays (its own, or another column's that names it) could no longer hold. Renaming a column rewrites every CHECK of the table that reads it — its own and other columns' — to the new name in the same step (the name as a field only: a quoted literal or a pattern that reads the same is left alone); a name a CHECK cannot read as a field (a space, `null`, a number, a keyword) is refused with `400 COLUMN_USED_BY_CHECK` while a CHECK reads the column. Deleting a column takes its own CHECK with it; deleting a column another column's CHECK reads (`low` under `high >= low`) is refused with `400 COLUMN_USED_BY_CHECK`, naming the CHECK and the column that carries it — change or clear that CHECK first |
+| index `where` | Any predicate that stays within itself — `age >= 0`, `status = 'a)b'`. An index follows a column through a rename, and deleting a column deletes every index over it or whose `where` reads it; the table lists its indexes accordingly | Unbalanced parentheses or quotes, a statement separator, or a comment → `INVALID_EXPRESSION` |
 
 MorphDB requires no PostgreSQL extension. This is what lets it run on Azure Database for PostgreSQL,
 Cloud SQL and RDS, where `CREATE EXTENSION` is gated behind a server-parameter allow-list.
@@ -1347,7 +1347,7 @@ own columns. It is declared like any other column, with a `lookup` object:
 A lookup reads exactly one target row per row — several matches never repeat the row — and reads
 `null` when nothing matches.
 
-**Since 0.42.0** a lookup and a [rollup](#rollup-columns) follow a rename of any column they name, in this table or the
+A lookup and a [rollup](#rollup-columns) follow a rename of any column they name, in this table or the
 target. A new name with a space or a comma is refused while one orders by the column, and so is deleting a column one
 needs: `400 COLUMN_USED_BY_LOOKUP` or `400 COLUMN_USED_BY_ROLLUP`, naming the column that carries it — delete that column
 first. With `whenTargetMissing` `null` or `empty` the target's columns can be deleted, and the column reads as that says.
@@ -1454,7 +1454,7 @@ A formula is evaluated per row, so it does not aggregate; to total or count rela
 `rollup` column.
 
 **A formula follows the columns it names.** A reference names a column by its logical name, exactly,
-and every read of a table computes every formula column of it. **Since 0.42.0** renaming a column rewrites every
+and every read of a table computes every formula column of it. Renaming a column rewrites every
 formula of the table that names it, in the same step — the reference only: a string literal that reads
 the same is left alone, and a bare name the formula could not read as a column (one with a space, a
 keyword) is written in braces. Deleting a column a formula names is refused with
@@ -2060,7 +2060,7 @@ both.
 | 400 | `UNKNOWN_COLUMN` | A write named a column the table does not declare (see `?ignoreUnknown=true`) — answered whenever undeclared fields are the only thing wrong with the write |
 | 400 | `COLUMN_NOT_FOUND` | A query referenced a column the table does not have |
 | 400 | `INVALID_FILTER` | A malformed `filter` expression, or an unknown filter operator |
-| 400 | `INVALID_WEBHOOK_FILTER` | A webhook `filter` value that is not a scalar literal — object and array values are not supported — or, **Since 0.42.0**, a key that is no column of the table (see [Webhook](#webhook)) |
+| 400 | `INVALID_WEBHOOK_FILTER` | A webhook `filter` value that is not a scalar literal — object and array values are not supported — or a key that is no column of the table (see [Webhook](#webhook)) |
 | 400 | `INVALID_WEBHOOK_URL` | A webhook `url` that is not an absolute `http` or `https` URL without credentials, or whose host is not in `Webhooks__AllowedHosts` (see [Webhook](#webhook)) |
 | 400 | `INVALID_ARGUMENT` | A malformed value elsewhere in the request (e.g. an unknown column type — the message lists the supported set); a query parameter the route does not take (the message names it and lists the ones the route takes); or a conditional header (`If-Match`, `If-None-Match`, `If-Unmodified-Since`) on a request that changes something, other than the `If-Match` the single-row update and delete evaluate |
 | 400 | `MISSING_PROJECT` | The request did not say which project it applies to — send `X-Project-Id` |
@@ -2069,13 +2069,13 @@ both.
 | 400 | `DATA_EXCEPTION` | A value the database computes for the request raised a data error — a formula column or a view expression dividing by zero for some row, a number out of range. A read that meets such a row fails as a whole; the answer names the kind of error, not the database's text |
 | 400 | `TABLE_HAS_DEPENDENTS` | Deleting a table another table still references — delete those relations first |
 | 400 | `COLUMN_USED_BY_POLICY` | Deleting or retyping a column a row-level security policy reads, or renaming or adding a column under a name a policy already uses for something else — change or delete the policy first |
-| 400 | `COLUMN_USED_BY_CHECK` | **Since 0.42.0** Deleting a column another column's CHECK reads, or renaming a column a CHECK reads to a name the CHECK grammar cannot read as a field (one with a space, `null`, a number, a keyword) — the answer names the CHECK and its column; change or clear the CHECK first, or choose another name |
-| 400 | `COLUMN_USED_BY_WEBHOOK` | **Since 0.42.0** Deleting a column a webhook `filter` names, or renaming such a column to a name the filter already has as another key — the answer names the webhook; change its filter or delete it first |
-| 400 | `COLUMN_USED_BY_FORMULA` | **Since 0.42.0** Deleting a column a formula column of the table names — the answer names the formula column and its formula; change or delete it first |
-| 400 | `COLUMN_USED_BY_VIEW` | **Since 0.42.0** Deleting or retyping a column a view reads, or renaming a column to a name a view that names it cannot take or already uses for something else — the answer names the view; change or delete it first, or choose another name |
-| 400 | `COLUMN_USED_BY_LOOKUP` | **Since 0.42.0** Deleting a column a lookup needs, or renaming one a lookup orders by to a name with a space or a comma — the answer names the lookup column and its table; delete it first, or choose another name |
-| 400 | `COLUMN_USED_BY_ROLLUP` | **Since 0.42.0** The same for a rollup, and renaming the column it summarises to `*` |
-| 400 | `COLUMN_USED_BY_RELATION` | **Since 0.42.0** Deleting a column a relation points at, or an end of a many-to-many relation, or making a column no longer unique while a relation's foreign key points at it — the answer names the relation; delete it first |
+| 400 | `COLUMN_USED_BY_CHECK` | Deleting a column another column's CHECK reads, or renaming a column a CHECK reads to a name the CHECK grammar cannot read as a field (one with a space, `null`, a number, a keyword) — the answer names the CHECK and its column; change or clear the CHECK first, or choose another name |
+| 400 | `COLUMN_USED_BY_WEBHOOK` | Deleting a column a webhook `filter` names, or renaming such a column to a name the filter already has as another key — the answer names the webhook; change its filter or delete it first |
+| 400 | `COLUMN_USED_BY_FORMULA` | Deleting a column a formula column of the table names — the answer names the formula column and its formula; change or delete it first |
+| 400 | `COLUMN_USED_BY_VIEW` | Deleting or retyping a column a view reads, or renaming a column to a name a view that names it cannot take or already uses for something else — the answer names the view; change or delete it first, or choose another name |
+| 400 | `COLUMN_USED_BY_LOOKUP` | Deleting a column a lookup needs, or renaming one a lookup orders by to a name with a space or a comma — the answer names the lookup column and its table; delete it first, or choose another name |
+| 400 | `COLUMN_USED_BY_ROLLUP` | The same for a rollup, and renaming the column it summarises to `*` |
+| 400 | `COLUMN_USED_BY_RELATION` | Deleting a column a relation points at, or an end of a many-to-many relation, or making a column no longer unique while a relation's foreign key points at it — the answer names the relation; delete it first |
 | 400 | `EMPTY_BATCH` | A batch request with no operations |
 | 400 | `EMPTY_DATA` | A batch write with no rows |
 | 400 | `EMPTY_TRANSACTION` | A transaction with no operations |

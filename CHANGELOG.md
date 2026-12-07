@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.42.0
+
+A column can be renamed, retyped or deleted without silently breaking what reads it: CHECKs, webhook filters, formulas,
+views, indexes, lookups, rollups and relations follow a rename, and a delete one of them needs is refused, naming it.
+**Breaking, as a refusal:** a CHECK that could not hold is refused when it is declared, a webhook `filter` key that is no
+column is refused — see Changed — and deleting a column that something else reads is refused with a `COLUMN_USED_BY_*`
+code — see Fixed. What an earlier version stored is kept as it is. Nothing changes for the deployment; a `0.41.x` client
+works against a `0.42.x` server.
 
 ### Changed
 
