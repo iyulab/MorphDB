@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **CVE-2026-128145 (GHSA-jhxf-6qff-p2jg, .NET denial of service).** `MorphDB.Client` now depends on
+  `Microsoft.AspNetCore.SignalR.Client` 11.0.1, which brings `System.Text.Json` 11.0.1; `0.43.0` resolves the vulnerable
+  11.0.0. The service and its image are built with the .NET SDK 10.0.405 (runtime 10.0.16), and `System.Text.Json` and
+  `Microsoft.Bcl.Cryptography` are pinned to 11.0.1 where a dependency still asks for a vulnerable version.
+
+### Changed
+
+- Dependencies: ASP.NET Core packages 10.0.16, `Microsoft.Extensions.Caching.StackExchangeRedis` 11.0.1 and
+  `Microsoft.NET.Test.Sdk` 18.13.0.
+
 ## 0.43.0
 
 A table can be renamed without breaking what reads it: lookups, rollups, views and waiting import or export jobs follow the
