@@ -58,4 +58,23 @@ public class ExactNumberTests
     [InlineData("5-")]
     public void Text_that_is_not_a_plainly_written_number_is_not_read(string written) =>
         ExactNumber.TryParse(written, out _).Should().BeFalse(written);
+
+    // A cast from double keeps 15 significant digits on .NET 10 and every binary digit on .NET 11; the value a
+    // double stands for is its shortest round-trip text, on any runtime.
+    [Theory]
+    [InlineData(0.1, "0.1")]
+    [InlineData(0.6, "0.6")]
+    [InlineData(-2.5, "-2.5")]
+    [InlineData(1e-5, "0.00001")]
+    [InlineData(123456789.125, "123456789.125")]
+    public void A_double_stands_for_its_shortest_round_trip_text(double value, string worth) =>
+        Assert.Equal(decimal.Parse(worth, System.Globalization.CultureInfo.InvariantCulture), ExactNumber.FromDouble(value));
+
+    [Fact]
+    public void A_float_stands_for_its_own_shortest_text_not_the_double_it_widens_to() =>
+        Assert.Equal(0.1m, ExactNumber.FromSingle(0.1f));
+
+    [Fact]
+    public void A_double_that_is_not_a_number_is_refused() =>
+        Assert.Throws<FormatException>(() => ExactNumber.FromDouble(double.NaN));
 }

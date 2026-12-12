@@ -163,7 +163,12 @@ public sealed class DefaultValueApplier : ITransformer
         {
             try
             {
-                value = Convert.ToDecimal(fieldValue, CultureInfo.InvariantCulture);
+                value = fieldValue switch
+                {
+                    double d => ExactNumber.FromDouble(d),
+                    float f => ExactNumber.FromSingle(f),
+                    _ => Convert.ToDecimal(fieldValue, CultureInfo.InvariantCulture)
+                };
                 return true;
             }
             catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException)

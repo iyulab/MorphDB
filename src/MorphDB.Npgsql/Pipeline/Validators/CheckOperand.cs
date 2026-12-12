@@ -172,8 +172,8 @@ internal sealed record CheckOperand(object Value, MorphDataType? Type, string? W
         long l => (decimal)l,
         short s => (decimal)s,
         byte b => (decimal)b,
-        double d => Math.Abs(d) < (double)decimal.MaxValue ? (decimal)d : d,
-        float f => Math.Abs(f) < (float)decimal.MaxValue ? (decimal)f : (double)f,
+        double d => Math.Abs(d) < (double)decimal.MaxValue ? ExactNumber.FromDouble(d) : d,
+        float f => Math.Abs(f) < (float)decimal.MaxValue ? ExactNumber.FromSingle(f) : (double)f,
         string text => decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact) ? exact
             : double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var wide) ? wide : null,
         _ => null

@@ -32,6 +32,19 @@ internal static class ExactNumber
     public static bool TryParse(string text, NumberStyles styles, out decimal value) =>
         decimal.TryParse(text, styles, CultureInfo.InvariantCulture, out value) && Holds(value, text);
 
+    /// <summary>
+    /// The decimal a <see cref="double"/> stands for: its shortest round-trip text, read as a decimal. A cast is not
+    /// that — the runtime decides how many binary digits it keeps (.NET 10 rounds to 15 significant digits, .NET 11
+    /// keeps them all, so <c>0.1</c> becomes <c>0.1000000000000000055511151231</c>). The caller keeps the value within
+    /// a decimal's range; NaN and infinities are refused with <see cref="FormatException"/>.
+    /// </summary>
+    public static decimal FromDouble(double value) =>
+        decimal.Parse(value.ToString("R", CultureInfo.InvariantCulture), Written, CultureInfo.InvariantCulture);
+
+    /// <summary>The decimal a <see cref="float"/> stands for, read the same way as <see cref="FromDouble"/>.</summary>
+    public static decimal FromSingle(float value) =>
+        decimal.Parse(value.ToString("R", CultureInfo.InvariantCulture), Written, CultureInfo.InvariantCulture);
+
     private static bool Holds(decimal value, string written) =>
         Worth(written) is { } asked && Worth(value.ToString(CultureInfo.InvariantCulture)) == asked;
 

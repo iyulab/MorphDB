@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- A CHECK constraint or computed default that reads a number handed over as a `double` or `float` (a GraphQL `Float`,
+  for one) reads the value the number stands for (`0.1`) on every runtime. On .NET 11 a cast to `decimal` keeps every
+  binary digit (`0.1000000000000000055511151231`), so `x <= 0.1` could refuse `0.1`.
+
 ### Changed
 
 - The service, its image and the MCP host run on .NET 11 (image `aspnet:11.0`); building from source needs the .NET SDK 11.
