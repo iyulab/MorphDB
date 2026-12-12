@@ -6,6 +6,7 @@
 
 - The service, its image and the MCP host run on .NET 11 (image `aspnet:11.0`); building from source needs the .NET SDK 11.
   `MorphDB.Core`, `MorphDB.Npgsql` and `MorphDB.Client` still target `net10.0`, so .NET 10 and .NET 11 apps both consume them.
+- Dependencies: `Microsoft.AspNetCore.Authentication.JwtBearer` 11.0.1, HotChocolate 16.8.2 and `Microsoft.AspNetCore.OData` 9.7.0 (the service).
 
 ## 0.43.1
 
