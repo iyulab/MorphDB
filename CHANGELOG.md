@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.43.1
+
+A security release: `MorphDB.Client` no longer resolves the vulnerable `System.Text.Json` 11.0.0
+(CVE-2026-128145), and the image runs on the patched .NET runtime 10.0.16. Nothing else changes; a `0.43.0` client and
+server work with `0.43.1`.
 
 ### Security
 
