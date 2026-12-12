@@ -283,7 +283,7 @@ var client = new MorphDBClient("http://localhost:8080", new MorphDBClientOptions
 ### From Source
 
 ```bash
-# Prerequisites: .NET 10.0, Docker
+# Prerequisites: .NET SDK 11, Docker
 
 # Start the stores from the development bundle (the repository's docker-compose.yml)
 docker compose up -d postgres

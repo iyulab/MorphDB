@@ -160,7 +160,7 @@ if ($Headless) {
         Write-Host $buildResult -ForegroundColor Red
         exit 1
     }
-    $dll = Join-Path $ServicePath "bin\Release\net10.0\MorphDB.Service.dll"
+    $dll = Join-Path $ServicePath "bin\Release\net11.0\MorphDB.Service.dll"
     if (-not (Test-Path $dll)) {
         Write-Err "Built output not found: $dll"
         exit 1

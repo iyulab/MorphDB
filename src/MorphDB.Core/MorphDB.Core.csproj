@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <TargetFramework>$(LibraryTargetFramework)</TargetFramework>
     <RootNamespace>MorphDB.Core</RootNamespace>
     <Description>Core abstractions and interfaces for MorphDB</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>

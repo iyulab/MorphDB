@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>$(LibraryTargetFramework)</TargetFramework>
     <LangVersion>latest</LangVersion>
     <PackageId>MorphDB.Client</PackageId>
     <Title>MorphDB .NET Client SDK</Title>

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The service, its image and the MCP host run on .NET 11 (image `aspnet:11.0`); building from source needs the .NET SDK 11.
+  `MorphDB.Core`, `MorphDB.Npgsql` and `MorphDB.Client` still target `net10.0`, so .NET 10 and .NET 11 apps both consume them.
+
 ## 0.43.1
 
 A security release: `MorphDB.Client` no longer resolves the vulnerable `System.Text.Json` 11.0.0
