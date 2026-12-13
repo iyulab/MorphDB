@@ -1285,7 +1285,7 @@ Content-Type: application/json
   "type": "biginteger",
   "nullable": true,
   "unique": false,
-  "check": "value > 0",
+  "check": "new_column_name > 0",
   "default": "0",
   "version": 3
 }
@@ -1299,7 +1299,7 @@ All fields except `version` are optional. Only provided fields are changed.
 | `type` | New data type (safe type widening only: integer→biginteger→decimal, *→text) |
 | `nullable` | Whether the column allows null |
 | `unique` | Whether the column has a unique constraint (physical DDL) |
-| `check` | Check expression (virtual constraint) — see [Expression fields](#expression-fields). A blank `check` (`""` or spaces) clears the column's CHECK; a change without `check` keeps it, including one that changes `type` (a release before 0.42.0 deletes it then) |
+| `check` | Check expression (virtual constraint) — see [Expression fields](#expression-fields). It names columns, this one included, by the names they have after the change (`new_column_name` above). A blank `check` (`""` or spaces) clears the column's CHECK; a change without `check` keeps it, including one that changes `type` (a release before 0.42.0 deletes it then) |
 | `default` | Default value — see [Expression fields](#expression-fields) |
 | `version` | Expected schema version for optimistic concurrency |
 
