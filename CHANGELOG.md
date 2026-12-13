@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.43.2
+
+A fix release for apps on .NET 11: a CHECK constraint or computed default that reads a `double` or `float` operand
+reads the number it stands for again. The service and its image move to .NET 11; the packages still target `net10.0`.
+A `0.43.1` client and server work with `0.43.2`.
 
 ### Fixed
 
