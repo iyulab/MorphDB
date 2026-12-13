@@ -26,6 +26,15 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    # The README supports PostgreSQL 15 or later, so the suite runs at both ends of that range: the
+    # oldest supported major and the newest released one. Raise the second when a new major ships.
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['postgres:15-alpine', 'postgres:19-alpine']
+    name: build (${{ matrix.postgres }})
 
     # No service containers: the tests are Testcontainers-self-sufficient (the fixture starts its
     # own postgres and injects the connection string in-memory). The postgres/redis services and
@@ -47,6 +56,8 @@ jobs:
 
       - name: Test
         run: dotnet test --no-build --configuration Release --verbosity normal
+        env:
+          MORPHDB_TEST_POSTGRES_IMAGE: ${{ matrix.postgres }}
 
   lint:
     runs-on: ubuntu-latest

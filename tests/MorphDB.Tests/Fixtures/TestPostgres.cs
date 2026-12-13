@@ -18,8 +18,18 @@ public static class TestPostgres
 
     private const string ServicePassword = "morph";
 
+    /// <summary>
+    /// The image the suite runs against: the oldest PostgreSQL the README supports, unless
+    /// <c>MORPHDB_TEST_POSTGRES_IMAGE</c> names another — CI runs the suite again on the newest major,
+    /// so both ends of the supported range are tested.
+    /// </summary>
+    public static string Image { get; } =
+        Environment.GetEnvironmentVariable("MORPHDB_TEST_POSTGRES_IMAGE") is { Length: > 0 } image
+            ? image
+            : "postgres:15-alpine";
+
     public static PostgreSqlContainer Create(string database) =>
-        new PostgreSqlBuilder("postgres:15-alpine")
+        new PostgreSqlBuilder(Image)
             .WithDatabase(database)
             .WithUsername("test")
             .WithPassword("test")

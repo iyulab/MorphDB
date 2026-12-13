@@ -176,6 +176,15 @@ missing (`MISSING_BYPASS_ROLE`, `MISSING_TOKEN_ROLE`). The role names can be cha
 
 MorphDB needs PostgreSQL 15 or later: views are created with `security_invoker`, so they read their
 tables as whoever queries them.
+The test suite runs against both ends of that range: PostgreSQL 15 and the newest released major, 19.
+
+**PostgreSQL 18 and later images.** From 18 the official `postgres` image keeps its data in a
+directory named for the major version under `/var/lib/postgresql`, and it refuses to start when a
+volume is mounted at `/var/lib/postgresql/data`, where the quick-start above mounts it. With an 18 or
+later image, mount the volume at `/var/lib/postgresql` instead. Changing only the image tag of an
+existing deployment does not upgrade its data: a database an older major created needs `pg_upgrade`,
+or a dump and restore, first — see the image's
+[notes on the change](https://github.com/docker-library/postgres/pull/1259).
 
 The official `postgres` image always makes `POSTGRES_USER` a superuser, so that account is for
 administration only and the service logs in as a second role. The quick-start above creates it; on

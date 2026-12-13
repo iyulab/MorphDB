@@ -21,6 +21,12 @@ treat it as a starting point to read, not a client to run. Both carry version `0
 hard-gated against accidental publishing. `pip install morphdb` installs an **unrelated project** —
 do not use it. The supported clients are the REST/GraphQL API itself and `MorphDB.Client` (.NET).
 
+## PostgreSQL
+
+The server needs PostgreSQL 15 or later. Every change runs the test suite against PostgreSQL 15 and
+19, the oldest supported major and the newest released one. Running on an 18 or later image needs the
+volume mounted at another path — see [Database role](../README.md#database-role) in the README.
+
 ## Server ↔ .NET client
 
 | Server | `MorphDB.Client` | Notes |
