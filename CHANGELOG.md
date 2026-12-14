@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The quick-start in the README and `docker-compose.yml` use PostgreSQL 19, the newest major the suite runs on, and
+  mount the data volume at `/var/lib/postgresql` (the 18 and later image refuses one at `/var/lib/postgresql/data`).
+  An installation made from the earlier quick-start keeps working with its own image and mount; moving it to 19 needs
+  `pg_upgrade`, or a dump and restore, first — the README's «PostgreSQL 18 and later images» says how.
+
 ## 0.43.2
 
 A fix release for apps on .NET 11: a CHECK constraint or computed default that reads a `double` or `float` operand

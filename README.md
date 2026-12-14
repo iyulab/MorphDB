@@ -100,7 +100,7 @@ services:
         condition: service_healthy
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     environment:
       # The bootstrap superuser (postgres) is for administration only.
       POSTGRES_PASSWORD: postgres
@@ -110,7 +110,7 @@ services:
       - source: morphdb-service-role
         target: /docker-entrypoint-initdb.d/morphdb-service-role.sql
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d morphdb"]
       interval: 10s
@@ -180,10 +180,11 @@ The test suite runs against both ends of that range: PostgreSQL 15 and the newes
 
 **PostgreSQL 18 and later images.** From 18 the official `postgres` image keeps its data in a
 directory named for the major version under `/var/lib/postgresql`, and it refuses to start when a
-volume is mounted at `/var/lib/postgresql/data`, where the quick-start above mounts it. With an 18 or
-later image, mount the volume at `/var/lib/postgresql` instead. Changing only the image tag of an
-existing deployment does not upgrade its data: a database an older major created needs `pg_upgrade`,
-or a dump and restore, first — see the image's
+volume is mounted at `/var/lib/postgresql/data`. The quick-start above therefore mounts the volume at
+`/var/lib/postgresql`. A deployment made from an earlier quick-start (PostgreSQL 16, volume at
+`/var/lib/postgresql/data`) keeps working if you keep its image and mount as they are; changing only
+the image tag does not upgrade its data: a database an older major created needs `pg_upgrade`, or a
+dump and restore, first — see the image's
 [notes on the change](https://github.com/docker-library/postgres/pull/1259).
 
 The official `postgres` image always makes `POSTGRES_USER` a superuser, so that account is for
