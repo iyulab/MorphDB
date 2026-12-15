@@ -4,7 +4,7 @@
  * These tests verify end-to-end scenarios combining multiple operations.
  * Requires a running MorphDB server.
  *
- * Start the test server with: docker compose -f docker-compose.test.yml up -d
+ * Needs a running MorphDB server; MORPHDB_TEST_URL names it (default http://localhost:5000).
  * Run with: npm run test:integration
  */
 

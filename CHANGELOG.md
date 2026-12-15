@@ -9,6 +9,12 @@
   An installation made from the earlier quick-start keeps working with its own image and mount; moving it to 19 needs
   `pg_upgrade`, or a dump and restore, first — the README's «PostgreSQL 18 and later images» says how.
 
+### Removed
+
+- `docker-compose.test.yml`. Only the archived SDKs' test suites, which nothing runs, named it; the server's integration
+  tests start their own PostgreSQL. Its API health check called `curl`, which the image does not have, so the container
+  was reported unhealthy whatever the service did.
+
 ## 0.43.2
 
 A fix release for apps on .NET 11: a CHECK constraint or computed default that reads a `double` or `float` operand

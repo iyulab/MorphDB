@@ -2,14 +2,14 @@
  * Integration test utilities for MorphDB TypeScript SDK.
  *
  * These tests require a running MorphDB server.
- * Start the test server with: docker compose -f docker-compose.test.yml up -d
+ * Needs a running MorphDB server; MORPHDB_TEST_URL names it (default http://localhost:5000).
  */
 
 import { randomUUID } from 'crypto';
 import { MorphDBClient } from '../../src/client.js';
 
 /**
- * Test server URL - defaults to docker-compose.test.yml exposed port
+ * Test server URL
  */
 export const MORPHDB_TEST_URL = process.env.MORPHDB_TEST_URL || 'http://localhost:5000';
 

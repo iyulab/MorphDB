@@ -14,7 +14,7 @@ import pytest_asyncio
 from morphdb import MorphDBClient
 
 
-# Test server URL - defaults to docker-compose.test.yml exposed port
+# Test server URL
 MORPHDB_TEST_URL = os.environ.get("MORPHDB_TEST_URL", "http://localhost:5000")
 
 # Skip all tests if server is not available

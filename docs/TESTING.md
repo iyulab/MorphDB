@@ -82,20 +82,6 @@ the current server.
 
 ---
 
-## Integration Test Requirements
-
-For full integration testing across components:
-
-```bash
-# 1. Start test environment
-docker compose -f docker-compose.test.yml up -d
-
-# 2. Run server integration tests
-dotnet test --filter-namespace MorphDB.Tests.Integration
-```
-
----
-
 ## Test Coverage
 
 | Component | Unit | Integration | E2E |

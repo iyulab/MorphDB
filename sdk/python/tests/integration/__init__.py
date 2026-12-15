@@ -1,8 +1,6 @@
 """Integration tests for MorphDB Python SDK.
 
-These tests require a running MorphDB server.
-Start the test server with:
-    docker compose -f docker-compose.test.yml up -d
+These tests need a running MorphDB server; MORPHDB_TEST_URL names it (default http://localhost:5000).
 
 Run tests with:
     pytest tests/integration/ -v
