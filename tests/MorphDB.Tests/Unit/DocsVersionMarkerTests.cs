@@ -40,6 +40,19 @@ public partial class DocsVersionMarkerTests
     }
 
     [Fact]
+    public void The_Kubernetes_manifests_run_the_published_image_at_the_version_the_README_pins()
+    {
+        // They once named an image this project never published, under a Docker Hub namespace nobody
+        // owns: the deployment could not start, and whoever claimed that name would have been handed
+        // its database credentials.
+        const string image = "ghcr.io/iyulab/morphdb";
+        ConstraintBoundaryDoc.ReadRepoFile("deploy/kubernetes/deployment.yaml")
+            .Should().MatchRegex($@"(?m)^\s+image: {Regex.Escape(image)}\s*$");
+        ConstraintBoundaryDoc.ReadRepoFile("deploy/kubernetes/kustomization.yaml")
+            .Should().MatchRegex($@"(?m)^  - name: {Regex.Escape(image)}\r?\n    newTag: {Regex.Escape(PublishedVersion().ToString())}\s*$");
+    }
+
+    [Fact]
     public void No_marker_names_a_version_the_published_one_has_already_reached()
     {
         var published = PublishedVersion();

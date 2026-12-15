@@ -9,6 +9,15 @@
   An installation made from the earlier quick-start keeps working with its own image and mount; moving it to 19 needs
   `pg_upgrade`, or a dump and restore, first — the README's «PostgreSQL 18 and later images» says how.
 
+- Dependencies: OpenTelemetry 1.22.0 (the API, the hosting extensions and the OTLP exporter; the Prometheus exporter at
+  1.22.0-beta.1).
+
+### Fixed
+
+- The manifests under `deploy/kubernetes` run `ghcr.io/iyulab/morphdb` at the released version. They named `morphdb/api:latest`,
+  an image this project never published: the deployment could not start, and the name is free on Docker Hub for anyone to
+  claim. If you applied them as they were, change the image.
+
 ### Removed
 
 - `docker-compose.test.yml`. Only the archived SDKs' test suites, which nothing runs, named it; the server's integration

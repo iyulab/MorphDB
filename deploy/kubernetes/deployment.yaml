@@ -34,7 +34,8 @@ spec:
         runAsNonRoot: true
       containers:
         - name: api
-          image: morphdb/api:latest
+          # The tag is set in kustomization.yaml.
+          image: ghcr.io/iyulab/morphdb
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
