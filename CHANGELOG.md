@@ -10,7 +10,7 @@
   `pg_upgrade`, or a dump and restore, first — the README's «PostgreSQL 18 and later images» says how.
 
 - Dependencies: OpenTelemetry 1.22.0 (the API, the hosting extensions and the OTLP exporter; the Prometheus exporter at
-  1.22.0-beta.1).
+  1.22.0-beta.1), StackExchange.Redis 3.5.15.
 
 ### Fixed
 
