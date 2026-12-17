@@ -97,7 +97,7 @@ public class TokenAuthenticationTests
         { "signed by another key", Token("alice", key: StrangerKey) },
         { "from another issuer", Token("alice", issuer: "https://elsewhere.example.test") },
         { "for another audience", Token("alice", audience: "some-other-service") },
-        { "expired", Token("alice", expires: DateTime.UtcNow.AddMinutes(-5)) },
+        { "expired", Token("alice", expires: DateTime.UtcNow.AddMinutes(-2)) },
     };
 
     // Delete the deny branch in CredentialAuthenticationMiddleware.AuthenticateTokenAsync and each row

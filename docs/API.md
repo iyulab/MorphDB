@@ -1631,7 +1631,8 @@ Authorization: Bearer eyJhbGciOiJSUzI1NiIs...
 
 A bearer value that parses as a JSON Web Token is a token; anything else is a secret. The token's
 signature is checked against the issuer's published keys, and its `iss`, `aud` and lifetime against
-the configuration. It then runs as the person it names:
+the configuration. Since 0.43.3 a token is refused once it is a minute past its `exp` (the minute is for clocks
+that differ); an earlier release accepts it for five. It then runs as the person it names:
 
 | Policy placeholder | Comes from |
 |---|---|

@@ -14,6 +14,9 @@
 
 ### Fixed
 
+- A person's token is refused once it is a minute past its expiry. It was accepted for five minutes past it, which the
+  documentation did not say. If a server's clock runs more than a minute behind the issuer's or ahead of it, set it right.
+
 - The manifests under `deploy/kubernetes` run `ghcr.io/iyulab/morphdb` at the released version. They named `morphdb/api:latest`,
   an image this project never published: the deployment could not start, and the name is free on Docker Hub for anyone to
   claim. If you applied them as they were, change the image.

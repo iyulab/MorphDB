@@ -242,6 +242,8 @@ try
             jwt.TokenValidationParameters.ValidateAudience = true;
             jwt.TokenValidationParameters.ValidateLifetime = true;
             jwt.TokenValidationParameters.RequireExpirationTime = true;
+            // For clocks that differ. The library's default would take a token for five minutes past its expiry.
+            jwt.TokenValidationParameters.ClockSkew = TimeSpan.FromMinutes(1);
             jwt.TokenValidationParameters.RoleClaimType = tokenOptions.RoleClaim;
         });
     builder.Services.AddSingleton<ISecretService, SecretService>();
