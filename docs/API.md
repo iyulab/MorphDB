@@ -2,9 +2,9 @@
 
 > **This document describes `main`, which is ahead of what you can run.** Anything here the
 > published image does not serve yet carries a **Since x.y.z** marker naming the release that will
-> bring it. Everything else is in the published version, **0.43.2** — the one the README pins.
+> bring it. Everything else is in the published version, **0.44.0** — the one the README pins.
 > To read the reference for a release rather than for `main`, open this file at its tag:
-> `docs/API.md` at `v0.43.2`.
+> `docs/API.md` at `v0.44.0`.
 >
 > The marker is one-directional by nature: it can say that a documented behaviour is unreleased,
 > and no check can find a behaviour someone forgot to mark. What is held is that a marker names a
@@ -1631,7 +1631,7 @@ Authorization: Bearer eyJhbGciOiJSUzI1NiIs...
 
 A bearer value that parses as a JSON Web Token is a token; anything else is a secret. The token's
 signature is checked against the issuer's published keys, and its `iss`, `aud` and lifetime against
-the configuration. Since 0.43.3 a token is refused once it is a minute past its `exp` (the minute is for clocks
+the configuration. Since 0.44.0 a token is refused once it is a minute past its `exp` (the minute is for clocks
 that differ); an earlier release accepts it for five. It then runs as the person it names:
 
 | Policy placeholder | Comes from |

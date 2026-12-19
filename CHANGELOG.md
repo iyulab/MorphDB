@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.44.0
+
+The Redis schema cache is gone: it could serve a table definition from before a change. If `ConnectionStrings:Redis` is
+set, remove it before upgrading — the service refuses to start with it. Without that setting nothing about the API
+changes except how long an expired token is accepted, and a `0.43.x` client works with `0.44.0`.
 
 ### Changed
 
