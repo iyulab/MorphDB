@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Starts all development services with hot reload:
-    - Docker containers (PostgreSQL, Redis)
+    - Docker containers (PostgreSQL)
     - MorphDB.Service (.NET with hot reload)
 
     With -Headless it starts only what a script needs to drive the service -- PostgreSQL in a
@@ -270,8 +270,8 @@ if (-not $SkipDocker) {
     Write-Step "Stopping existing containers..."
     docker-compose down 2>$null
 
-    Write-Step "Starting PostgreSQL and Redis..."
-    docker-compose up -d postgres redis
+    Write-Step "Starting PostgreSQL..."
+    docker-compose up -d postgres
 
     if ($LASTEXITCODE -ne 0) {
         Write-Err "Failed to start Docker containers"
@@ -295,7 +295,6 @@ if (-not $SkipDocker) {
 
     Pop-Location
     Write-Info "PostgreSQL: localhost:5432 (morph/morph)"
-    Write-Info "Redis: localhost:6379"
 }
 
 # =============================================================================
@@ -330,7 +329,7 @@ Set-Location '$ProjectRoot'
 Write-Host ''
 Write-Host '  Docker Logs (Ctrl+C to stop)' -ForegroundColor Yellow
 Write-Host ''
-docker-compose logs -f postgres redis
+docker-compose logs -f postgres
 "@ | Out-File -FilePath $dockerScript -Encoding UTF8
 
 # Build Windows Terminal command
@@ -403,7 +402,6 @@ Write-Host ""
 Write-Host "  Services:" -ForegroundColor White
 if (-not $SkipDocker) {
     Write-Host "    PostgreSQL  : " -NoNewline; Write-Host "localhost:5432" -ForegroundColor Yellow -NoNewline; Write-Host " (morph/morph)" -ForegroundColor Gray
-    Write-Host "    Redis       : " -NoNewline; Write-Host "localhost:6379" -ForegroundColor Yellow
 }
 if (-not $SkipApi) {
     Write-Host "    MorphDB API : " -NoNewline; Write-Host "http://localhost:5400" -ForegroundColor Yellow

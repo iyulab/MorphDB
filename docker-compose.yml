@@ -3,8 +3,8 @@
 # MorphDB; use this one to work on it. `docker compose up -d postgres` gives a database for
 # `dotnet run`; `docker compose --profile app up -d` also builds and runs the service.
 #
-# Host ports are overridable so two checkouts (or this and something else on 5432/6379) can run
-# side by side: MORPHDB_PORT, MORPHDB_PG_PORT, MORPHDB_REDIS_PORT, MORPHDB_PGADMIN_PORT. Containers
+# Host ports are overridable so two checkouts (or this and something else on 5432) can run
+# side by side: MORPHDB_PORT, MORPHDB_PG_PORT, MORPHDB_PGADMIN_PORT. Containers
 # carry no fixed name for the same reason -- `docker compose -p <name>` isolates a second copy.
 services:
   # MorphDB API Service
@@ -51,18 +51,6 @@ services:
       timeout: 5s
       retries: 5
 
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "127.0.0.1:${MORPHDB_REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   # Optional: pgAdmin for database management
   pgadmin:
     image: dpage/pgadmin4:9.19
@@ -81,5 +69,4 @@ services:
 
 volumes:
   postgres_data:
-  redis_data:
   pgadmin_data:

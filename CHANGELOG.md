@@ -10,7 +10,7 @@
   `pg_upgrade`, or a dump and restore, first — the README's «PostgreSQL 18 and later images» says how.
 
 - Dependencies: OpenTelemetry 1.22.0 (the API, the hosting extensions, the OTLP exporter and the ASP.NET Core, HTTP and
-  runtime instrumentation; the Prometheus exporter at 1.22.0-beta.1), StackExchange.Redis 3.6.0,
+  runtime instrumentation; the Prometheus exporter at 1.22.0-beta.1),
   ModelContextProtocol.AspNetCore 2.5.0.
 
 ### Fixed
@@ -23,6 +23,16 @@
   claim. If you applied them as they were, change the image.
 
 ### Removed
+
+- **The Redis schema cache (breaking if you set it).** A service configured with `ConnectionStrings:Redis` refuses to
+  start and says why: remove the setting. Nothing replaces it, because table definitions are already cached in the
+  service's own memory and forgotten when the database reports a change, whichever instance made it. The copy in Redis
+  had no such signal. While Redis was unreachable, a schema change was committed and then answered `500` after about
+  twenty seconds, every definition read took about sixteen, and once Redis was back the definition from before the
+  change was served for up to five minutes. A service started without Redis answered `500` to every definition read.
+  Gone with it: `ISchemaCache`, `SchemaCacheOptions`, `RedisSchemaCache`, `CachingSchemaManagerDecorator`,
+  `MorphDbNpgsqlOptions.RedisConnectionString` and `.SchemaCacheOptions`, the `redis` entry in `GET /health`, and the
+  `Microsoft.Extensions.Caching.StackExchangeRedis` and `StackExchange.Redis` dependencies of `MorphDB.Npgsql`.
 
 - `docker-compose.test.yml`. Only the archived SDKs' test suites, which nothing runs, named it; the server's integration
   tests start their own PostgreSQL. Its API health check called `curl`, which the image does not have, so the container

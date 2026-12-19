@@ -2005,10 +2005,9 @@ GET /health/live   # Liveness probe
 GET /health/ready  # Readiness probe
 ```
 
-`/health` runs every registered check (the database always; Redis only when a Redis connection
-string is configured), `/health/ready` runs the checks tagged `ready` (the database), and
-`/health/live` runs none — it answers as long as the process is serving requests. A healthy report
-is `200`, an unhealthy one `503`; either way the body is:
+`/health` runs every registered check, `/health/ready` the checks tagged `ready`, and `/health/live` none:
+it answers as long as the process is serving requests. Since 0.44.0 the database is the only check; earlier, a
+configured Redis had one of its own. A healthy report is `200`, an unhealthy one `503`; either way the body is:
 
 ```json
 {

@@ -9,7 +9,6 @@ using MorphDB.Core.Diagnostics;
 using MorphDB.Core.Pipeline;
 using MorphDB.Core.Security;
 using MorphDB.Npgsql.Audit;
-using MorphDB.Npgsql.Caching;
 using MorphDB.Npgsql.Diagnostics;
 using MorphDB.Npgsql.Infrastructure;
 using MorphDB.Npgsql.Pipeline;
@@ -20,7 +19,6 @@ using MorphDB.Npgsql.Schema;
 using MorphDB.Npgsql.Security;
 using MorphDB.Npgsql.Services;
 using Npgsql;
-using StackExchange.Redis;
 
 namespace MorphDB.Npgsql;
 
@@ -97,47 +95,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<IChangeLogger, ChangeLogger>();
         services.AddSingleton(options.SchemaManagerOptions);
 
-        // Register schema manager with optional caching decorator
-        if (!string.IsNullOrEmpty(options.RedisConnectionString) && options.SchemaCacheOptions.Enabled)
-        {
-            // Register Redis distributed cache
-            services.AddStackExchangeRedisCache(redisOptions =>
-            {
-                redisOptions.Configuration = options.RedisConnectionString;
-                redisOptions.InstanceName = options.SchemaCacheOptions.KeyPrefix + ":";
-            });
-
-            // Raw multiplexer for SCAN-based bulk invalidation, which IDistributedCache's
-            // key-at-a-time contract cannot express.
-            services.AddSingleton<IConnectionMultiplexer>(
-                _ => ConnectionMultiplexer.Connect(options.RedisConnectionString));
-
-            // Configure schema cache options
-            services.Configure<SchemaCacheOptions>(cacheOpts =>
-            {
-                cacheOpts.Enabled = options.SchemaCacheOptions.Enabled;
-                cacheOpts.TableCacheDuration = options.SchemaCacheOptions.TableCacheDuration;
-                cacheOpts.TableListCacheDuration = options.SchemaCacheOptions.TableListCacheDuration;
-                cacheOpts.KeyPrefix = options.SchemaCacheOptions.KeyPrefix;
-            });
-
-            // Register cache and decorator
-            services.AddSingleton<ISchemaCache, RedisSchemaCache>();
-            services.AddSingleton<PostgresSchemaManager>();
-            services.AddSingleton<ISchemaManager>(sp =>
-            {
-                var inner = sp.GetRequiredService<PostgresSchemaManager>();
-                var cache = sp.GetRequiredService<ISchemaCache>();
-                var metadataRepo = sp.GetRequiredService<IMetadataRepository>();
-                var logger = sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CachingSchemaManagerDecorator>>();
-                return new CachingSchemaManagerDecorator(inner, cache, metadataRepo, logger);
-            });
-        }
-        else
-        {
-            // No caching - use direct implementation
-            services.AddSingleton<ISchemaManager, PostgresSchemaManager>();
-        }
+        services.AddSingleton<ISchemaManager, PostgresSchemaManager>();
 
         services.AddSingleton<IMorphDataService, PostgresDataService>();
         services.AddSingleton<IViewManager, PostgresViewManager>();
@@ -310,16 +268,6 @@ public sealed class MorphDbNpgsqlOptions
     /// Options for schema manager behavior.
     /// </summary>
     public SchemaManagerOptions SchemaManagerOptions { get; set; } = new();
-
-    /// <summary>
-    /// Redis connection string for distributed caching.
-    /// </summary>
-    public string? RedisConnectionString { get; set; }
-
-    /// <summary>
-    /// Options for schema caching behavior.
-    /// </summary>
-    public SchemaCacheOptions SchemaCacheOptions { get; set; } = new();
 
     /// <summary>
     /// Options for connection pooling behavior.

@@ -30,7 +30,6 @@ public class HealthEndpointTests(ApiIntegrationFixture fixture)
         var postgres = root.GetProperty("entries").GetProperty("postgresql");
         Assert.Equal("Healthy", postgres.GetProperty("status").GetString());
         Assert.Equal(["db", "ready"], postgres.GetProperty("tags").EnumerateArray().Select(t => t.GetString()).ToArray());
-        Assert.False(root.GetProperty("entries").TryGetProperty("redis", out _), "no Redis is configured, so no Redis check may be registered");
     }
 
     [Fact]

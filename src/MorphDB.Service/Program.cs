@@ -61,7 +61,6 @@ try
 
     builder.Services.AddMorphDbNpgsql(connectionString, options =>
     {
-        options.RedisConnectionString = builder.Configuration.GetConnectionString("Redis");
         // The metadata listener keeps the definition cache current, which is what lets a connection keep
         // its statements prepared: a read is then not planned again on every request.
         options.ConnectionPoolOptions.MaxAutoPrepare = 20;
@@ -270,23 +269,10 @@ try
     builder.Services.AddSingleton<GracefulShutdownService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<GracefulShutdownService>());
 
-    // Health checks with dependencies.
-    // Redis is optional — the schema cache only registers when a connection string is configured
-    // (see AddMorphDbNpgsql), so probing a default localhost endpoint would report the service
-    // unhealthy for a dependency it is not using, and every probe would block on the connect timeout.
-    // It is also a cache: when it is configured but down, reads fall back to the database, so it is
-    // not part of readiness.
-    var redisConnectionString = builder.Configuration.GetConnectionString("Redis");
-    // Both checks read the connection the service itself holds (the connection factory over its
-    // NpgsqlDataSource, the Redis multiplexer) rather than a connection string of their own, so a
-    // probe can never report on a database or cache other than the one the service is using.
-    var healthChecks = builder.Services.AddHealthChecks()
+    // The check reads the connection factory the service itself uses rather than a connection string of its
+    // own, so a probe can never report on a database other than the one the service is using.
+    builder.Services.AddHealthChecks()
         .AddCheck<PostgresHealthCheck>("postgresql", tags: ["db", "ready"]);
-
-    if (!string.IsNullOrWhiteSpace(redisConnectionString))
-    {
-        healthChecks.AddCheck<RedisHealthCheck>("redis", tags: ["cache"]);
-    }
 
     // OpenTelemetry configuration
     var serviceName = "MorphDB.Service";

@@ -37,7 +37,7 @@ jobs:
     name: build (${{ matrix.postgres }})
 
     # No service containers: the tests are Testcontainers-self-sufficient (the fixture starts its
-    # own postgres and injects the connection string in-memory). The postgres/redis services and
+    # own postgres and injects the connection string in-memory). The service containers and
     # ConnectionStrings env vars that used to sit here were leftovers no test ever read.
     steps:
       - name: Checkout

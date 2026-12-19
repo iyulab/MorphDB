@@ -43,22 +43,22 @@ public class HealthReportJsonTests
         var report = new HealthReport(
             new Dictionary<string, HealthReportEntry>
             {
-                ["redis"] = new(
+                ["other"] = new(
                     HealthStatus.Unhealthy,
-                    "cache unreachable",
+                    "store unreachable",
                     TimeSpan.FromSeconds(5),
                     new TimeoutException("no reply within 5s"),
                     new Dictionary<string, object> { ["latencyMs"] = 5000.0 },
-                    tags: ["cache"])
+                    tags: ["store"])
             },
             TimeSpan.FromSeconds(5));
 
         using var document = JsonDocument.Parse(HealthReportJson.Serialize(report));
-        var entry = document.RootElement.GetProperty("entries").GetProperty("redis");
+        var entry = document.RootElement.GetProperty("entries").GetProperty("other");
 
         Assert.Equal("Unhealthy", document.RootElement.GetProperty("status").GetString());
         Assert.Equal("Unhealthy", entry.GetProperty("status").GetString());
-        Assert.Equal("cache unreachable", entry.GetProperty("description").GetString());
+        Assert.Equal("store unreachable", entry.GetProperty("description").GetString());
         Assert.Equal("no reply within 5s", entry.GetProperty("exception").GetString());
         Assert.Equal(5000.0, entry.GetProperty("data").GetProperty("latencyMs").GetDouble());
     }

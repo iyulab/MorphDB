@@ -19,5 +19,14 @@ public static class RemovedSettings
                 "Column encryption has been removed from MorphDB: encrypt storage at the PostgreSQL or disk " +
                 "level, and remove the Encryption:MasterKey setting.");
         }
+
+        // Table definitions are kept in the service's own memory and forgotten when the database says one changed.
+        // The copy in Redis heard nothing: it could answer with a definition from before a change.
+        if (!string.IsNullOrEmpty(configuration.GetConnectionString("Redis")))
+        {
+            throw new InvalidOperationException(
+                "The Redis schema cache has been removed from MorphDB: table definitions are cached in the service " +
+                "itself. Remove the ConnectionStrings:Redis setting.");
+        }
     }
 }
