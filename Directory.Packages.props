@@ -21,9 +21,9 @@
     <PackageVersion Include="Swashbuckle.AspNetCore" Version="11.0.1" />
     <!-- Caching -->
     <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="11.0.1" />
-    <PackageVersion Include="StackExchange.Redis" Version="3.5.15" />
+    <PackageVersion Include="StackExchange.Redis" Version="3.6.0" />
     <!-- Model Context Protocol: the read-only MCP door (MorphDB.Mcp) -->
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <!-- Authentication & Security -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <PackageVersion Include="BCrypt.Net-Next" Version="4.2.0" />
@@ -39,9 +39,9 @@
          tracks the same version on its -beta.1 line. -->
     <PackageVersion Include="OpenTelemetry.Api" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Exporter.Prometheus.AspNetCore" Version="1.22.0-beta.1" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
     <!-- Utilities -->

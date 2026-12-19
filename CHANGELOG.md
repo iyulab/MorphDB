@@ -9,8 +9,9 @@
   An installation made from the earlier quick-start keeps working with its own image and mount; moving it to 19 needs
   `pg_upgrade`, or a dump and restore, first — the README's «PostgreSQL 18 and later images» says how.
 
-- Dependencies: OpenTelemetry 1.22.0 (the API, the hosting extensions and the OTLP exporter; the Prometheus exporter at
-  1.22.0-beta.1), StackExchange.Redis 3.5.15.
+- Dependencies: OpenTelemetry 1.22.0 (the API, the hosting extensions, the OTLP exporter and the ASP.NET Core, HTTP and
+  runtime instrumentation; the Prometheus exporter at 1.22.0-beta.1), StackExchange.Redis 3.6.0,
+  ModelContextProtocol.AspNetCore 2.5.0.
 
 ### Fixed
 
