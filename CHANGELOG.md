@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.44.1
+
+A fix release: a JSON value holding half of a surrogate pair is refused with `400` instead of answering `500`.
+Nothing else changes, and a `0.44.0` client works with `0.44.1`.
 
 ### Fixed
 
