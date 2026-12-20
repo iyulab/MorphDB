@@ -82,8 +82,8 @@ public sealed class PostgresWriteExecutor : IWriteExecutor
             var sql = DmlBuilder.BuildDelete(table.PhysicalName, whereClause);
 
             await using var conn = await _connections.LeaseAsync(context.CancellationToken);
-            var affectedRows = await conn.Connection.ExecuteAsync(
-                new CommandDefinition(sql, parameters, transaction: conn.Transaction, cancellationToken: context.CancellationToken));
+            var affectedRows = await conn.RunAsync((db, tx) => db.ExecuteAsync(
+                new CommandDefinition(sql, parameters, transaction: tx, cancellationToken: context.CancellationToken)));
 
             if (affectedRows == 0)
             {
@@ -130,8 +130,8 @@ public sealed class PostgresWriteExecutor : IWriteExecutor
             var sql = DmlBuilder.BuildInsert(table.PhysicalName, columns, parameters);
 
             await using var conn = await _connections.LeaseAsync(context.CancellationToken);
-            var result = await conn.Connection.QuerySingleAsync<dynamic>(
-                new CommandDefinition(sql, values, transaction: conn.Transaction, cancellationToken: context.CancellationToken));
+            var result = await conn.RunAsync((db, tx) => db.QuerySingleAsync<dynamic>(
+                new CommandDefinition(sql, values, transaction: tx, cancellationToken: context.CancellationToken)));
 
             var mapped = Infrastructure.RowMapper.MapToLogicalDictionary(result, table.Columns);
 
@@ -327,8 +327,8 @@ public sealed class PostgresWriteExecutor : IWriteExecutor
             var sql = DmlBuilder.BuildUpdate(table.PhysicalName, setColumns, whereClause);
 
             await using var conn = await _connections.LeaseAsync(context.CancellationToken);
-            var result = await conn.Connection.QuerySingleOrDefaultAsync<dynamic>(
-                new CommandDefinition(sql, values, transaction: conn.Transaction, cancellationToken: context.CancellationToken));
+            var result = await conn.RunAsync((db, tx) => db.QuerySingleOrDefaultAsync<dynamic>(
+                new CommandDefinition(sql, values, transaction: tx, cancellationToken: context.CancellationToken)));
 
             if (result is null)
             {
@@ -427,8 +427,8 @@ public sealed class PostgresWriteExecutor : IWriteExecutor
                 table.SoftDeleteEnabled ? Ddl.DdlBuilder.ActiveRowsPredicate : null, updating);
 
             await using var conn = await _connections.LeaseAsync(context.CancellationToken);
-            var result = await conn.Connection.QuerySingleAsync<dynamic>(
-                new CommandDefinition(sql, values, transaction: conn.Transaction, cancellationToken: context.CancellationToken));
+            var result = await conn.RunAsync((db, tx) => db.QuerySingleAsync<dynamic>(
+                new CommandDefinition(sql, values, transaction: tx, cancellationToken: context.CancellationToken)));
 
             var row = (IDictionary<string, object?>)result;
             var inserted = row[DmlBuilder.UpsertInsertedColumn] is true;
@@ -496,8 +496,8 @@ public sealed class PostgresWriteExecutor : IWriteExecutor
             var sql = DmlBuilder.BuildUpdate(table.PhysicalName, setColumns, whereClause);
 
             await using var conn = await _connections.LeaseAsync(context.CancellationToken);
-            var result = await conn.Connection.QuerySingleOrDefaultAsync<dynamic>(
-                new CommandDefinition(sql, values, transaction: conn.Transaction, cancellationToken: context.CancellationToken));
+            var result = await conn.RunAsync((db, tx) => db.QuerySingleOrDefaultAsync<dynamic>(
+                new CommandDefinition(sql, values, transaction: tx, cancellationToken: context.CancellationToken)));
 
             if (result is null)
             {
@@ -699,12 +699,12 @@ public sealed class PostgresWriteExecutor : IWriteExecutor
             // The row's version now, so the conflict says what the caller's tag is up against — the same words a
             // update's conflict uses (VersionApplier), not "changed since", which a tag ahead of the row is not.
             var versionColumn = table.Columns.First(c => c.LogicalName == SystemColumns.Version);
-            var current = await conn.Connection.ExecuteScalarAsync<int?>(
+            var current = await conn.RunAsync((db, tx) => db.ExecuteScalarAsync<int?>(
                 new CommandDefinition(
                     $"SELECT {DmlBuilder.QuoteIdentifier(versionColumn.PhysicalName)} FROM {DmlBuilder.QuoteIdentifier(table.PhysicalName)} WHERE {ActiveRowById(table, idColumn)}",
                     new { id = context.RecordId },
-                    transaction: conn.Transaction,
-                    cancellationToken: context.CancellationToken));
+                    transaction: tx,
+                    cancellationToken: context.CancellationToken)));
             if (current is not null)
             {
                 return WriteResult.Failed(new ValidationError

@@ -49,7 +49,8 @@ public sealed class PostgresUnitOfWorkFactory(MorphConnectionFactory connections
 
 /// <summary>
 /// The connection and transaction of one unit of work, opened on the first lease. The unit's statements
-/// run one after another, as an Npgsql connection requires.
+/// run one after another, as an Npgsql connection requires. The connection starts the unit with no
+/// statement prepared (see <see cref="OpenAsync"/>).
 /// </summary>
 internal sealed class UnitTransaction(MorphConnectionFactory connections) : IAsyncDisposable
 {
@@ -65,6 +66,12 @@ internal sealed class UnitTransaction(MorphConnectionFactory connections) : IAsy
             var connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                // A statement this connection prepared earlier was planned against its tables' columns as they
+                // were, and PostgreSQL refuses to run one whose result has changed shape since — inside a
+                // transaction that refusal ends the whole unit. So the unit starts with nothing prepared: its
+                // first statement over a table is planned against the table as it is, and from then on the
+                // unit's own lock keeps the table from changing under it.
+                connection.UnprepareAll();
                 _transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             }
             catch

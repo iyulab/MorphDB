@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A request that reached a table just after one of its columns was added, dropped or retyped could be answered
+  `500` — once on each connection that had the statement prepared (PostgreSQL's `cached plan must not change result
+  type`). It happened on every door, reads and writes alike, under traffic or when another instance made the change;
+  the transaction door answered it as `400`, as if the request were at fault. Nothing was written by a request that
+  failed this way. Such a statement is now sent again where nothing is lost by it, and a transaction begins with no
+  statement prepared, so the request is answered as one sent before the change. Since 0.29.0.
+
 ## 0.44.1
 
 A fix release: a JSON value holding half of a surrogate pair is refused with `400` instead of answering `500`.

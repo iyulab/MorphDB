@@ -241,12 +241,10 @@ public sealed class PostgresDataService : IMorphDataService
         var sql = DmlBuilder.BuildBatchUpdate(table.PhysicalName, setColumns, whereSql);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-
-        var connection = lease.Connection;
         try
         {
-            return await connection.ExecuteAsync(
-                new CommandDefinition(sql, values, cancellationToken: cancellationToken));
+            return await lease.RunAsync((db, tx) => db.ExecuteAsync(
+                new CommandDefinition(sql, values, cancellationToken: cancellationToken)));
         }
         catch (PostgresException pg) when (Pipeline.PostgresWriteRefusal.IsCallersMistake(pg))
         {
@@ -284,8 +282,7 @@ public sealed class PostgresDataService : IMorphDataService
         var sql = $"SELECT {string.Join(", ", needed.Select(c => c.PhysicalName))} FROM {table.PhysicalName} WHERE {whereSql}";
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-        await foreach (var row in lease.Connection.QueryUnbufferedAsync<dynamic>(sql, new DynamicParameters(whereParams), lease.Transaction)
-            .WithCancellation(cancellationToken))
+        await foreach (var row in lease.StreamAsync((db, tx) => db.QueryUnbufferedAsync<dynamic>(sql, new DynamicParameters(whereParams), tx), cancellationToken))
         {
             Dictionary<string, object?> stored = Infrastructure.RowMapper.MapToLogicalDictionary(row, table.Columns);
             var violation = Pipeline.Validators.CheckValidator.Violations(table, checks, data, stored).FirstOrDefault();
@@ -367,12 +364,10 @@ public sealed class PostgresDataService : IMorphDataService
         }
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-
-        var connection = lease.Connection;
         try
         {
-            return await connection.ExecuteAsync(
-                new CommandDefinition(sql, parameters, cancellationToken: cancellationToken));
+            return await lease.RunAsync((db, tx) => db.ExecuteAsync(
+                new CommandDefinition(sql, parameters, cancellationToken: cancellationToken)));
         }
         catch (PostgresException pg) when (Pipeline.PostgresWriteRefusal.IsCallersMistake(pg))
         {

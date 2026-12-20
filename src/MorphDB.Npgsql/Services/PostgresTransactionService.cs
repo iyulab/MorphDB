@@ -480,10 +480,8 @@ public sealed class PostgresTransactionService : ITransactionService
         var sql = $"SELECT * FROM {table.PhysicalName} WHERE {idColumn.PhysicalName} = @id";
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-
-        var connection = lease.Connection;
-        var result = await connection.QuerySingleOrDefaultAsync<dynamic>(
-            new CommandDefinition(sql, new { id = recordId }, cancellationToken: cancellationToken));
+        var result = await lease.RunAsync((db, tx) => db.QuerySingleOrDefaultAsync<dynamic>(
+            new CommandDefinition(sql, new { id = recordId }, cancellationToken: cancellationToken)));
 
         if (result is null)
             return null;
@@ -568,13 +566,11 @@ public sealed class PostgresTransactionService : ITransactionService
             """;
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-
-        var connection = lease.Connection;
         try
         {
-            var result = await connection.QuerySingleOrDefaultAsync<dynamic>(
+            var result = await lease.RunAsync((db, tx) => db.QuerySingleOrDefaultAsync<dynamic>(
                 new CommandDefinition(sql, new { id = recordId, state = stateString, errors = errorsJson },
-                    cancellationToken: cancellationToken));
+                    cancellationToken: cancellationToken)));
 
             return result is null ? null : Infrastructure.RowMapper.MapToLogicalDictionary(result, table.Columns);
         }

@@ -70,8 +70,8 @@ public sealed class UniqueValidator : IValidator
                 parameters.Add("excludeId", context.RecordId.Value);
             }
 
-            var exists = await conn.Connection.ExecuteScalarAsync<bool>(
-                new CommandDefinition(sql, parameters, transaction: conn.Transaction, cancellationToken: context.CancellationToken));
+            var exists = await conn.RunAsync((db, tx) => db.ExecuteScalarAsync<bool>(
+                new CommandDefinition(sql, parameters, transaction: tx, cancellationToken: context.CancellationToken)));
 
             if (exists)
             {

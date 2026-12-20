@@ -187,8 +187,8 @@ public sealed partial class CheckValidator : IValidator
         }
 
         await using var conn = await _connections.LeaseAsync(context.CancellationToken);
-        var row = await conn.Connection.QuerySingleOrDefaultAsync<dynamic>(
-            new CommandDefinition($"SELECT * FROM {table.PhysicalName} WHERE {where}", parameters, transaction: conn.Transaction, cancellationToken: context.CancellationToken));
+        var row = await conn.RunAsync((db, tx) => db.QuerySingleOrDefaultAsync<dynamic>(
+            new CommandDefinition($"SELECT * FROM {table.PhysicalName} WHERE {where}", parameters, transaction: tx, cancellationToken: context.CancellationToken)));
 
         return row is null ? null : RowMapper.MapToLogicalDictionary(row, table.Columns);
     }

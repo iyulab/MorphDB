@@ -99,13 +99,13 @@ public sealed class ForeignKeyValidator : IValidator
             }
 
             // Check if referenced record exists
-            var exists = await CheckReferenceExistsAsync(
-                conn.Connection,
-                conn.Transaction,
+            var exists = await conn.RunAsync((db, tx) => CheckReferenceExistsAsync(
+                db,
+                tx,
                 targetTable,
                 targetColumn,
                 dbValue,
-                context.CancellationToken);
+                context.CancellationToken));
 
             if (!exists)
             {

@@ -75,10 +75,8 @@ public sealed class PostgresAggregationService : IAggregationService
         var compiled = _compiler.Compile(query);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-
-        var connection = lease.Connection;
-        var results = await connection.QueryAsync<dynamic>(
-            new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken));
+        var results = await lease.RunAsync((db, tx) => db.QueryAsync<dynamic>(
+            new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken)));
 
         // Map results to logical names
         var data = results
@@ -457,10 +455,8 @@ public sealed class PostgresAggregationService : IAggregationService
         var compiled = _compiler.Compile(countQuery);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-
-        var connection = lease.Connection;
-        return await connection.ExecuteScalarAsync<long>(
-            new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken));
+        return await lease.RunAsync((db, tx) => db.ExecuteScalarAsync<long>(
+            new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken)));
     }
 
     private static Dictionary<string, object?> MapToLogicalDictionary(

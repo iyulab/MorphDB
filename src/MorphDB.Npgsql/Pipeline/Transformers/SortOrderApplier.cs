@@ -90,7 +90,7 @@ public sealed class SortOrderApplier : ITransformer
             param = new { parentId };
         }
 
-        return await conn.Connection.ExecuteScalarAsync<int>(
-            new CommandDefinition(sql, param, transaction: conn.Transaction, cancellationToken: cancellationToken));
+        return await conn.RunAsync((db, tx) => db.ExecuteScalarAsync<int>(
+            new CommandDefinition(sql, param, transaction: tx, cancellationToken: cancellationToken)));
     }
 }

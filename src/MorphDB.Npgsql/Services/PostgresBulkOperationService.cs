@@ -1387,9 +1387,7 @@ public sealed class PostgresBulkOperationService : IBulkOperationService, IBulkJ
         var sql = $"SELECT COUNT(*) FROM {table.PhysicalName}{ActiveRowsOnly(table)}";
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-
-        var connection = lease.Connection;
-        return await connection.ExecuteScalarAsync<long>(sql);
+        return await lease.RunAsync((db, tx) => db.ExecuteScalarAsync<long>(sql));
     }
 
     /// <summary>
@@ -1417,9 +1415,7 @@ public sealed class PostgresBulkOperationService : IBulkOperationService, IBulkJ
         var sql = $"SELECT {selectList} FROM {table.PhysicalName}{ActiveRowsOnly(table)}";
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-
-        var connection = lease.Connection;
-        using var reader = await connection.ExecuteReaderAsync(sql);
+        using var reader = await lease.RunAsync((db, tx) => db.ExecuteReaderAsync(sql));
 
         while (await reader.ReadAsync(cancellationToken))
         {
