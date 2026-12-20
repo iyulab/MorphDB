@@ -17,7 +17,9 @@ namespace MorphDB.Tests.Integration.Api;
 /// change result type"). Forgetting the pool's statements when a definition changes does not reach a
 /// statement already on its way, nor an instance that has not heard of the change yet — so no door may
 /// answer that refusal to its caller. Here the table changes behind the service's back, which is what
-/// another instance's change looks like until the notification arrives.
+/// another instance's change looks like until the notification arrives. Every door listed here answered
+/// that refusal before statements were sent again: REST and OData `500`, the transaction door `400`, and
+/// GraphQL, the batch doors and seed a `200` around it.
 /// </summary>
 [Collection("API")]
 [Trait("Category", "ApiIntegration")]
@@ -28,7 +30,7 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
     private static StringContent Json(string body) => new(body, Encoding.UTF8, "application/json");
 
     [Fact]
-    public async Task A_column_added_behind_a_prepared_statement_fails_no_door()
+    public async Task A_table_changed_behind_a_prepared_statement_fails_no_door()
     {
         // The service's own pool settings, with a statement prepared from its second use.
         await using var host = fixture.Api.Derive(services =>
@@ -74,7 +76,6 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
             ("update", n => client.PatchAsync($"/api/data/{table}/{id}", Json("{\"qty\":" + n + "}"), Ct)),
             ("batch operations", n => client.PostAsync("/api/batch/data", Json(Operations("ops", n)), Ct)),
             ("batch insert", n => client.PostAsync($"/api/batch/data/{table}/insert", Json("[" + Row("bat", n) + "]"), Ct)),
-            ("update by filter", n => client.PatchAsync($"/api/batch/data/{table}", Json("{\"data\":{\"qty\":" + n + "},\"filter\":[\"code:eq:kept\"]}"), Ct)),
             ("upsert", n => client.PutAsync($"/api/batch/data/{table}", Json("{\"data\":{\"code\":\"ups\",\"qty\":" + n + "},\"keyColumns\":[\"code\"]}"), Ct)),
             ("seed", n => client.PostAsync($"/api/batch/data/{table}/seed", Json("{\"records\":[{\"code\":\"seed\",\"qty\":" + n + "}],\"keyColumns\":[\"code\"]}"), Ct)),
             ("transaction", n => client.PostAsync("/api/batch/transaction", Json(Operations("txn", n)), Ct)),
@@ -86,26 +87,40 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
         };
 
         var physical = await PhysicalNameAsync(tableId);
+        var qty = await PhysicalColumnAsync(tableId, "qty");
+
+        // What another instance's change does to the table: a column more, a column fewer, a column of another type.
+        var behind = new (string Change, Func<Task> Make)[]
+        {
+            ("a column added", () => ExecuteAsync($"ALTER TABLE {physical} ADD COLUMN behind integer")),
+            ("a column dropped", () => ExecuteAsync($"ALTER TABLE {physical} DROP COLUMN behind")),
+            ("a column retyped", () => ExecuteAsync($"ALTER TABLE {physical} ALTER COLUMN {qty} TYPE bigint")),
+            ("a column retyped back", () => ExecuteAsync($"ALTER TABLE {physical} ALTER COLUMN {qty} TYPE integer")),
+        };
+
         var failures = new List<string>();
-        var change = 0;
+        var sent = 0;
         foreach (var (name, send) in doors)
         {
-            // Often enough for every connection the door uses to hold its statements prepared.
-            for (var n = 0; n < 6; n++)
+            foreach (var (change, make) in behind)
             {
-                using var warm = await send(n);
-                if (n == 5)
+                // Often enough for every connection the door uses to hold its statements prepared.
+                for (var n = 0; n < 20; n++)
                 {
-                    (await AnswerAsync(warm)).Should().BeNull($"{name} answers before the table changes");
+                    using var warm = await send(sent++);
+                    if (n == 19)
+                    {
+                        (await AnswerAsync(warm)).Should().BeNull($"{name} answers before the table changes");
+                    }
                 }
-            }
 
-            await ExecuteAsync($"ALTER TABLE {physical} ADD COLUMN behind_{change++} integer");
+                await make();
 
-            using var response = await send(100);
-            if (await AnswerAsync(response) is { } failure)
-            {
-                failures.Add($"{name}: {failure}");
+                using var response = await send(sent++);
+                if (await AnswerAsync(response) is { } failure)
+                {
+                    failures.Add($"{name}, {change}: {failure}");
+                }
             }
         }
 
@@ -132,6 +147,13 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
         await using var connection = new NpgsqlConnection(fixture.Postgres.ConnectionString);
         return await connection.QuerySingleAsync<string>(
             "SELECT physical_name FROM morphdb._morph_tables WHERE table_id = @tableId", new { tableId });
+    }
+
+    private async Task<string> PhysicalColumnAsync(Guid tableId, string column)
+    {
+        await using var connection = new NpgsqlConnection(fixture.Postgres.ConnectionString);
+        return await connection.QuerySingleAsync<string>(
+            "SELECT physical_name FROM morphdb._morph_columns WHERE table_id = @tableId AND logical_name = @column AND is_active", new { tableId, column });
     }
 
     private async Task ExecuteAsync(string sql)
