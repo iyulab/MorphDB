@@ -19,4 +19,4 @@ labels:
 
 images:
   - name: ghcr.io/iyulab/morphdb
-    newTag: 0.44.1
+    newTag: 0.44.2

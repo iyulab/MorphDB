@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.44.2
+
+A fix release: a request sent just after a table's columns changed is no longer failed, and a body over the size
+limit answers `413`. Nothing else changes, and a `0.44.1` client works with `0.44.2`.
 
 ### Fixed
 
