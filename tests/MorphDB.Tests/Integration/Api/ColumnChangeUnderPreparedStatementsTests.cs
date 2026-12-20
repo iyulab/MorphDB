@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Dapper;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using MorphDB.Service.Models.Api;
@@ -32,20 +33,8 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
     [Fact]
     public async Task A_table_changed_behind_a_prepared_statement_fails_no_door()
     {
-        // The service's own pool settings, with a statement prepared from its second use.
-        await using var host = fixture.Api.Derive(services =>
-        {
-            var builder = new NpgsqlDataSourceBuilder(new NpgsqlConnectionStringBuilder(fixture.Postgres.ConnectionString)
-            {
-                MaxAutoPrepare = 20,
-                AutoPrepareMinUsages = 2,
-            }.ConnectionString);
-            builder.EnableDynamicJson();
-            services.RemoveAll<NpgsqlDataSource>();
-            services.AddSingleton(builder.Build());
-        });
-        using var client = host.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Project-Id", fixture.Api.ProjectId.ToString());
+        await using var host = PreparingHost();
+        using var client = ClientOf(host);
 
         var table = $"plan_{Guid.NewGuid():N}"[..30];
         var created = await client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
@@ -101,19 +90,160 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
             ("a column retyped back", () => ExecuteAsync($"ALTER TABLE {physical} ALTER COLUMN {qty} TYPE integer")),
         };
 
+        await DriveAsync(doors, behind);
+    }
+
+    /// <summary>
+    /// A view's own definition replaced behind the service's back: its rows are read with <c>*</c> too, so
+    /// a statement prepared against the view as it was is refused the same way.
+    /// </summary>
+    [Fact]
+    public async Task A_view_redefined_behind_a_prepared_statement_fails_no_read()
+    {
+        await using var host = PreparingHost();
+        using var client = ClientOf(host);
+
+        var table = $"planv_{Guid.NewGuid():N}"[..30];
+        (await client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = table,
+            Columns = [new CreateColumnApiRequest { Name = "code", Type = "text", Nullable = false }, new CreateColumnApiRequest { Name = "qty", Type = "integer" }],
+        }, Ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+        (await client.PostAsJsonAsync($"/api/data/{table}", new { code = "kept", qty = 1 }, Ct)).EnsureSuccessStatusCode();
+        var view = $"v_{table}"[..30];
+        var made = await client.PostAsJsonAsync("/api/views", new CreateViewApiRequest
+        {
+            Name = view,
+            BaseTable = table,
+            Columns = [new ViewColumnApiSpec { Source = "code", Alias = "code" }, new ViewColumnApiSpec { Source = "qty", Alias = "qty" }],
+        }, Ct);
+        made.IsSuccessStatusCode.Should().BeTrue(await made.Content.ReadAsStringAsync(Ct));
+
+        var physical = await ScalarAsync(
+            "SELECT format('%I.%I', n.nspname, c.relname) FROM morphdb._morph_views v JOIN pg_class c ON c.relname = v.physical_name JOIN pg_namespace n ON n.oid = c.relnamespace WHERE v.logical_name = @view AND c.relkind = 'v'", new { view });
+        var definition = (await ScalarAsync($"SELECT pg_get_viewdef('{physical}'::regclass)")).TrimEnd(';', ' ', '\n');
+        var options = await ScalarAsync($"SELECT coalesce('WITH (' || array_to_string(reloptions, ', ') || ')', '') FROM pg_class WHERE oid = '{physical}'::regclass");
+
+        var doors = new (string Name, Func<int, Task<HttpResponseMessage>> Send)[]
+        {
+            ("view read", _ => client.GetAsync($"/api/views/{view}/data?take=5", Ct)),
+            ("view read filtered", _ => client.GetAsync($"/api/views/{view}/data?take=5&filter={Uri.EscapeDataString("qty:gt:0")}", Ct)),
+        };
+        var behind = new (string Change, Func<Task> Make)[]
+        {
+            ("a column added to the view", () => ExecuteAsync($"CREATE OR REPLACE VIEW {physical} {options} AS SELECT q.*, 1 AS behind FROM ({definition}) q")),
+            ("the view made again without it", () => ExecuteAsync($"DROP VIEW {physical}; CREATE VIEW {physical} {options} AS {definition}")),
+        };
+
+        await DriveAsync(doors, behind);
+    }
+
+    /// <summary>
+    /// An import writes its rows and an export reads its table as the job's processor, outside any request:
+    /// a job carried out after the table changed ends as one carried out before it.
+    /// </summary>
+    [Fact]
+    public async Task A_table_changed_behind_a_prepared_statement_fails_no_import_or_export()
+    {
+        await using var host = PreparingHost();
+        using var client = ClientOf(host);
+
+        var table = $"planj_{Guid.NewGuid():N}"[..30];
+        var created = await client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = table,
+            Columns = [new CreateColumnApiRequest { Name = "code", Type = "text", Nullable = false }, new CreateColumnApiRequest { Name = "qty", Type = "integer" }],
+        }, Ct);
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync(Ct));
+        var tableId = JsonElement.Parse(await created.Content.ReadAsStringAsync(Ct)).GetProperty("id").GetGuid();
+        (await client.PostAsJsonAsync($"/api/data/{table}", new { code = "kept", qty = 1 }, Ct)).EnsureSuccessStatusCode();
+
+        // The test host runs no job processor: each job is carried out here as the processor does it.
+        var executor = host.Services.GetRequiredService<MorphDB.Core.Abstractions.IBulkJobExecutor>();
+        var processor = new RowLevelSecurityHarness(fixture.Postgres).JobProcessor;
+
+        async Task<HttpResponseMessage> ImportAsync(int n)
+        {
+            using var asked = await client.PostAsync($"/api/bulk/{table}/import/csv?delimiter=,&hasHeader=true", new StringContent($"code,qty\nimp{n},{n}", Encoding.UTF8, "text/csv"), Ct);
+            var jobId = (await asked.Content.ReadFromJsonAsync<ImportJobApiResponse>(Ct))!.JobId;
+            await RowLevelSecurityHarness.As(null, async () =>
+            {
+                var job = (await executor.GetPendingImportJobsAsync(int.MaxValue, Ct)).Single(j => j.JobId == jobId);
+                await processor.ProcessImportJobAsync(executor, job, Ct);
+            });
+            return await client.GetAsync($"/api/bulk/import/{jobId}", Ct);
+        }
+
+        async Task<HttpResponseMessage> ExportAsync(string format, object request)
+        {
+            using var asked = await client.PostAsJsonAsync($"/api/bulk/{table}/export/{format}", request, Ct);
+            var jobId = (await asked.Content.ReadFromJsonAsync<ExportJobApiResponse>(Ct))!.JobId;
+            await RowLevelSecurityHarness.As(null, async () =>
+            {
+                var job = (await executor.GetPendingExportJobsAsync(int.MaxValue, Ct)).Single(j => j.JobId == jobId);
+                await processor.ProcessExportJobAsync(executor, job, Ct);
+            });
+            return await client.GetAsync($"/api/bulk/export/{jobId}", Ct);
+        }
+
+        var doors = new (string Name, Func<int, Task<HttpResponseMessage>> Send)[]
+        {
+            ("import", ImportAsync),
+            ("export csv", _ => ExportAsync("csv", new CsvExportApiRequest())),
+            ("export json", _ => ExportAsync("json", new { })),
+        };
+
+        var physical = await PhysicalNameAsync(tableId);
+        var qty = await PhysicalColumnAsync(tableId, "qty");
+        var behind = new (string Change, Func<Task> Make)[]
+        {
+            ("a column added", () => ExecuteAsync($"ALTER TABLE {physical} ADD COLUMN behind integer")),
+            ("a column dropped", () => ExecuteAsync($"ALTER TABLE {physical} DROP COLUMN behind")),
+            ("a column retyped", () => ExecuteAsync($"ALTER TABLE {physical} ALTER COLUMN {qty} TYPE bigint")),
+            ("a column retyped back", () => ExecuteAsync($"ALTER TABLE {physical} ALTER COLUMN {qty} TYPE integer")),
+        };
+
+        await DriveAsync(doors, behind);
+    }
+
+    /// <summary>The service's own pool settings, with a statement prepared from its second use.</summary>
+    private WebApplicationFactory<Program> PreparingHost() => fixture.Api.Derive(services =>
+    {
+        var builder = new NpgsqlDataSourceBuilder(new NpgsqlConnectionStringBuilder(fixture.Postgres.ConnectionString)
+        {
+            MaxAutoPrepare = 20,
+            AutoPrepareMinUsages = 2,
+        }.ConnectionString);
+        builder.EnableDynamicJson();
+        services.RemoveAll<NpgsqlDataSource>();
+        services.AddSingleton(builder.Build());
+    });
+
+    private HttpClient ClientOf(WebApplicationFactory<Program> host)
+    {
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Project-Id", fixture.Api.ProjectId.ToString());
+        return client;
+    }
+
+    /// <summary>
+    /// Each door, for each change: sent often enough for every connection it uses to hold its statements
+    /// prepared, then once more after the change is made behind the service.
+    /// </summary>
+    private static async Task DriveAsync((string Name, Func<int, Task<HttpResponseMessage>> Send)[] doors, (string Change, Func<Task> Make)[] behind)
+    {
         var failures = new List<string>();
         var sent = 0;
         foreach (var (name, send) in doors)
         {
             foreach (var (change, make) in behind)
             {
-                // Often enough for every connection the door uses to hold its statements prepared.
                 for (var n = 0; n < 20; n++)
                 {
                     using var warm = await send(sent++);
                     if (n == 19)
                     {
-                        (await AnswerAsync(warm)).Should().BeNull($"{name} answers before the table changes");
+                        (await AnswerAsync(warm)).Should().BeNull($"{name} answers before the change");
                     }
                 }
 
@@ -127,7 +257,7 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
             }
         }
 
-        string.Join(Environment.NewLine, failures).Should().BeEmpty("a request sent after the table changed is answered as one sent before it");
+        string.Join(Environment.NewLine, failures).Should().BeEmpty("a request sent after the change is answered as one sent before it");
     }
 
     /// <summary>Null when the response says the request was carried out; otherwise what it said instead.</summary>
@@ -140,7 +270,8 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
         }
 
         // Doors that answer 200 around a failure of their own: a batch's counts, a GraphQL error, an OData batch's parts.
-        string[] failed = ["\"errors\":[{", "\"errors\":[\"", "\"success\":false", "\"status\":4", "\"status\":5"];
+        // A job answers 200 with how it ended.
+        string[] failed = ["\"errors\":[{", "\"errors\":[\"", "\"success\":false", "\"status\":4", "\"status\":5", "\"status\":\"Failed\"", "\"status\":\"failed\"", "\"status\":\"Pending\"", "\"status\":\"pending\"", "\"errorCount\":1"];
         var counted = body.Contains("\"failureCount\"", StringComparison.Ordinal) && !body.Contains("\"failureCount\":0", StringComparison.Ordinal);
         return counted || failed.Any(sign => body.Contains(sign, StringComparison.Ordinal)) ? body : null;
     }
@@ -157,6 +288,12 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
         await using var connection = new NpgsqlConnection(fixture.Postgres.ConnectionString);
         return await connection.QuerySingleAsync<string>(
             "SELECT physical_name FROM morphdb._morph_columns WHERE table_id = @tableId AND logical_name = @column AND is_active", new { tableId, column });
+    }
+
+    private async Task<string> ScalarAsync(string sql, object? parameters = null)
+    {
+        await using var connection = new NpgsqlConnection(fixture.Postgres.ConnectionString);
+        return await connection.QuerySingleAsync<string>(sql, parameters);
     }
 
     private async Task ExecuteAsync(string sql)

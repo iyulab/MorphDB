@@ -424,7 +424,9 @@ public sealed class PostgresViewManager : IViewManager
         IEnumerable<dynamic> data;
         try
         {
-            data = await connection.QueryAsync<dynamic>(new CommandDefinition(sql, parameters, cancellationToken: cancellationToken));
+            // The view's own columns can change while the service runs — another instance redefining it — and
+            // a statement this connection holds prepared against the view as it was is refused: sent again.
+            data = await StalePlan.RunAsync(() => connection.QueryAsync<dynamic>(new CommandDefinition(sql, parameters, cancellationToken: cancellationToken)));
         }
         catch (PostgresException ex) when (IsDataException(ex) && request.Filters is { Count: > 0 })
         {

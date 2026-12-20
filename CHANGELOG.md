@@ -9,6 +9,9 @@
   and the transaction route answered it `400` with the driver's own message. It answers `503 DATABASE_UNAVAILABLE`
   now, so a retry policy can tell «wait» from «give up». The doors that answer item by item (batch operations,
   seed) still answer `200` and report the outage on each item it failed, with the same code and message.
+- Reading a view's rows (`GET /api/views/{name}/data`) answered `500` once after the view was redefined by another
+  instance: the connection still held a statement prepared against the view's earlier columns, and PostgreSQL
+  refuses to run it. The statement is sent again, as the table routes have done since 0.44.2.
 
 ## 0.44.2
 
