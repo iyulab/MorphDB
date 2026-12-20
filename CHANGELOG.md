@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A request that could not reach the database — a connection refused or lost, no connection free, PostgreSQL
+  starting up or shutting down — was answered `500 INTERNAL_ERROR`, which tells a caller the service has a defect,
+  and the transaction route answered it `400` with the driver's own message. It answers `503 DATABASE_UNAVAILABLE`
+  now, so a retry policy can tell «wait» from «give up». The doors that answer item by item (batch operations,
+  seed) still answer `200` and report the outage on each item it failed, with the same code and message.
+
 ## 0.44.2
 
 A fix release: a request sent just after a table's columns changed is no longer failed, and a body over the size

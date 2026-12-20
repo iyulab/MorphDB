@@ -31,6 +31,7 @@ public class DocsErrorCodeParityTests
         "DATA_EXCEPTION",
         // A body over the server's size limit -- ErrorClassification
         "REQUEST_TOO_LARGE",
+        "DATABASE_UNAVAILABLE",
         // Secret enforcement — the middleware writes its own envelope (it denies before MVC) and
         // the management routes decline when no master secret is injected
         "SECRETS_NOT_CONFIGURED",

@@ -25,7 +25,7 @@ internal static class UnhandledErrors
         }
 
         UnhandledErrorsLogs.UnexpectedError(logger, ex, operation);
-        return "An unexpected error occurred";
+        return envelope.Message ?? "An unexpected error occurred";
     }
 }
 

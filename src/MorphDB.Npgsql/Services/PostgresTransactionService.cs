@@ -96,7 +96,7 @@ public sealed class PostgresTransactionService : ITransactionService
         {
             return TransactionResult.Failed($"Transaction timed out after {timeout}ms");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!DatabaseUnavailable.Is(ex))
         {
             return TransactionResult.Failed(ex.Message);
         }
@@ -236,8 +236,10 @@ public sealed class PostgresTransactionService : ITransactionService
         {
             return TransactionOperationResult(index, operation.Ref, false, error: ex.Message);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!DatabaseUnavailable.Is(ex))
         {
+            // A database that could not be reached is not this operation's failure: it leaves here and
+            // the request answers for it, rather than a refusal carrying the driver's words.
             return TransactionOperationResult(index, operation.Ref, false, error: ex.Message);
         }
     }

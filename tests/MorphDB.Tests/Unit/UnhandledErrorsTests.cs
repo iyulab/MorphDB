@@ -52,6 +52,50 @@ public class GlobalExceptionHandlerTests
         body.Message.Should().Contain("30000000", "the limit is what the caller needs to split the request");
     }
 
+    public static TheoryData<Exception> DatabaseGone() => new()
+    {
+        new global::Npgsql.NpgsqlException("Failed to connect to 10.0.0.9:5432", new System.Net.Sockets.SocketException(61)),
+        new global::Npgsql.NpgsqlException("Exception while reading from stream", new EndOfStreamException()),
+        new global::Npgsql.NpgsqlException("The connection pool has been exhausted", new TimeoutException()),
+        new global::Npgsql.PostgresException("terminating connection due to administrator command", "FATAL", "FATAL", "57P01"),
+        new global::Npgsql.PostgresException("the database system is shutting down", "FATAL", "FATAL", "57P03"),
+        new global::Npgsql.PostgresException("sorry, too many clients already", "FATAL", "FATAL", "53300"),
+        new global::Npgsql.PostgresException("connection failure", "FATAL", "FATAL", "08006"),
+    };
+
+    [Theory]
+    [MemberData(nameof(DatabaseGone))]
+    public async Task A_database_that_could_not_be_reached_is_a_503_that_says_to_try_again(Exception gone)
+    {
+        var (status, body, handled) = await RunAsync(gone);
+
+        handled.Should().BeTrue();
+        status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        body!.Code.Should().Be("DATABASE_UNAVAILABLE");
+        body.Message.Should().Be(ErrorClassification.UnavailableMessage).And.NotContain("10.0.0.9", "the driver's words stay in the log");
+    }
+
+    [Fact]
+    public async Task A_database_error_that_is_an_answer_stays_a_defect()
+    {
+        // The server answered: a relation that is not there is ours to have known about.
+        var (status, body, _) = await RunAsync(new global::Npgsql.PostgresException("relation \"t\" does not exist", "ERROR", "ERROR", "42P01"));
+
+        status.Should().Be(StatusCodes.Status500InternalServerError);
+        body!.Code.Should().Be("INTERNAL_ERROR");
+    }
+
+    [Fact]
+    public async Task A_connection_used_for_two_commands_at_once_stays_a_defect()
+    {
+        // The driver refused the command because of how it was used here; waiting changes nothing.
+        using var command = new global::Npgsql.NpgsqlCommand("select 1");
+        var (status, body, _) = await RunAsync(new global::Npgsql.NpgsqlOperationInProgressException(command));
+
+        status.Should().Be(StatusCodes.Status500InternalServerError);
+        body!.Code.Should().Be("INTERNAL_ERROR");
+    }
+
     [Fact]
     public async Task ValidationException_IsA400_WithItsOwnCodeAndMessage()
     {

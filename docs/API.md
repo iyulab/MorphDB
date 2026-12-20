@@ -2044,7 +2044,8 @@ for `columns`) answers `400 INVALID_ARGUMENT` naming the member and listing the 
 never a silent drop. (Row-data bodies are dictionaries — arbitrary members are the point; their
 unknown-field policy is the write pipeline's `UNKNOWN_COLUMN`.) A `4xx` means the
 request must change before retrying; a `500 INTERNAL_ERROR` is a service defect (its message is a
-fixed string — internal exception text never reaches the wire) and retrying may succeed.
+fixed string — internal exception text never reaches the wire) and retrying may succeed. A
+`503 DATABASE_UNAVAILABLE` (*Since 0.44.3*) says the database could not be reached — try again shortly.
 
 A validation failure that names a field also carries it under `details` — `{"title": ["a value is
 required and cannot be null"]}`.
@@ -2125,4 +2126,5 @@ both.
 | 413 | `REQUEST_TOO_LARGE` | The request body is larger than the server reads: 30,000,000 bytes, on every route. Nothing was written; send the rows in smaller requests |
 | 429 | `RATE_LIMIT_EXCEEDED` | The project has used its request quota for the current window — only answered when [rate limiting](#rate-limiting) is turned on. `Retry-After` says how many seconds until the window resets |
 | 500 | `INTERNAL_ERROR` | Our defect, logged on the server — never your request's fault |
+| 503 | `DATABASE_UNAVAILABLE` | *Since 0.44.3* (until then `500 INTERNAL_ERROR`, and on the transaction route a `400` carrying the driver's message). The database could not be reached or was going away — a connection refused or lost, no connection free, a server starting up or shutting down. Not your request's fault; try again shortly. A write that answers it was not applied, unless the connection was lost while it was committing — read before repeating a write that is not safe to repeat. On the routes that report each item inside a `200` (batch operations, seed), an item that met it says so in its own error |
 | 503 | `SECRETS_NOT_CONFIGURED` | A secret-management route was called on a service that has no master secret injected — there is no caller it could tell apart, so it declines rather than issuing credentials to anyone who reaches the port |

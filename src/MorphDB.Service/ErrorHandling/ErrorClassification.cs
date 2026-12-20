@@ -23,7 +23,8 @@ internal static class ErrorClassification
         {
             Error = error,
             Code = code,
-            Message = status >= StatusCodes.Status500InternalServerError ? "An unexpected error occurred"
+            Message = status == StatusCodes.Status503ServiceUnavailable ? UnavailableMessage
+                : status >= StatusCodes.Status500InternalServerError ? "An unexpected error occurred"
                 : exception is PostgresException pg ? DataErrorMessage(pg)
                 : exception.Message,
             Details = exception is ValidationException { Field: { } field, Reason: { } reason }
@@ -31,6 +32,9 @@ internal static class ErrorClassification
                 : null,
         });
     }
+
+    /// <summary>What a request that could not reach the database is told. The driver's own words are not shown.</summary>
+    public const string UnavailableMessage = "The database could not be reached. Try again shortly.";
 
     /// <summary>
     /// What a data exception says to the caller: the kind of error and that a computed value raised it.
@@ -83,6 +87,9 @@ internal static class ErrorClassification
             // The server stopped reading a body over its size limit. That is the request's size, not a fault
             // here, and the server's own words say what the limit is.
             BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => (StatusCodes.Status413PayloadTooLarge, "PayloadTooLarge", "REQUEST_TOO_LARGE"),
+            // The database was not there to answer: not the request's fault and not a defect here, so a
+            // caller's retry policy is told to wait rather than to give up or to report a bug.
+            _ when MorphDB.Npgsql.Infrastructure.DatabaseUnavailable.Is(exception) => (StatusCodes.Status503ServiceUnavailable, "ServiceUnavailable", "DATABASE_UNAVAILABLE"),
             _ => (StatusCodes.Status500InternalServerError, "InternalError", "INTERNAL_ERROR")
         };
     }
