@@ -51,7 +51,7 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
         var created = await client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
         {
             Name = table,
-            Columns = [new CreateColumnApiRequest { Name = "code", Type = "text", Nullable = false, Unique = true }, new CreateColumnApiRequest { Name = "qty", Type = "integer" }],
+            Columns = [new CreateColumnApiRequest { Name = "code", Type = "text", Nullable = false, Unique = true }, new CreateColumnApiRequest { Name = "qty", Type = "integer" }, new CreateColumnApiRequest { Name = "parent", Type = "uuid" }],
         }, Ct);
         created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync(Ct));
         var tableId = JsonElement.Parse(await created.Content.ReadAsStringAsync(Ct)).GetProperty("id").GetGuid();
@@ -69,6 +69,9 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
             ("read one", _ => client.GetAsync($"/api/data/{table}/{id}", Ct)),
             ("list", _ => client.GetAsync($"/api/data/{table}?pageSize=5", Ct)),
             ("query", _ => client.PostAsync($"/api/data/{table}/query", Json("{\"filter\":{\"$type\":\"condition\",\"column\":\"qty\",\"operator\":\"gte\",\"value\":0}}"), Ct)),
+            ("aggregate", _ => client.PostAsync($"/api/data/{table}/aggregate", Json("{\"aggregations\":[{\"function\":\"sum\",\"column\":\"qty\",\"alias\":\"total\"}],\"groupBy\":[\"code\"]}"), Ct)),
+            ("subtree", _ => client.GetAsync($"/api/hierarchy/{table}/{id}/subtree?parentColumn=parent", Ct)),
+            ("siblings", _ => client.GetAsync($"/api/hierarchy/{table}/{id}/siblings?parentColumn=parent", Ct)),
             ("odata list", _ => client.GetAsync($"/odata/{set}?$top=5", Ct)),
             ("odata read one", _ => client.GetAsync($"/odata/{set}({id})", Ct)),
             ("graphql read", _ => client.PostAsync("/graphql", Json("{\"query\":\"" + query + "\",\"variables\":{\"table\":\"" + table + "\"}}"), Ct)),
