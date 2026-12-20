@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A value for a `json`, `array`, `multiselect` or `attachment` column that holds half of a surrogate pair in a
+  string (`"\ud800"`) answered `500`. It is refused with `400` `VALIDATION_ERROR` naming the field, as it already
+  was in a text column; nothing is stored.
+
 ## 0.44.0
 
 The Redis schema cache is gone: it could serve a table definition from before a change. If `ConnectionStrings:Redis` is

@@ -55,4 +55,17 @@ public class TypeMapperTests
     {
         TypeMapper.GetRecommendedIndexType(MorphDataType.Attachment).Should().Be(IndexType.GIN);
     }
+
+    [Theory]
+    [InlineData(MorphDataType.Json)]
+    [InlineData(MorphDataType.Array)]
+    public void ToDbValue_refuses_a_json_value_holding_half_a_surrogate_pair_as_a_value_it_cannot_read(MorphDataType type)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse("""[{"note":"x\ud800"}]""");
+
+        var convert = () => TypeMapper.ToDbValue(document.RootElement, type);
+
+        convert.Should().Throw<FormatException>();
+        TypeMapper.TryToDbValue(document.RootElement, type, out _).Should().BeFalse();
+    }
 }

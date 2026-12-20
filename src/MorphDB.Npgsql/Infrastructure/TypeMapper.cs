@@ -142,7 +142,7 @@ public static class TypeMapper
         return dataType switch
         {
             MorphDataType.Json or MorphDataType.Array or MorphDataType.MultiSelect or MorphDataType.Attachment
-                => JsonSerializer.Serialize(value),
+                => ToJsonText(value),
             // A person's id arrives as text -- the subject of a token, an in-process caller's value -- and
             // binds as text, which PostgreSQL refuses for a uuid column: every write by a token's subject
             // to a table with audit fields failed with a type error that named no column. Read it as the
@@ -151,6 +151,21 @@ public static class TypeMapper
                 => Guid.Parse(text, System.Globalization.CultureInfo.InvariantCulture),
             _ => value
         };
+    }
+
+    // JSON lets a string hold half of a surrogate pair as an escape (\ud800 with no low half). The parser accepts
+    // it and writing the value out is where it is refused -- as a JsonException, which no caller of ToDbValue
+    // reads as «this value cannot be read as the column's type». It is one: no text holds it, and jsonb refuses it.
+    private static string ToJsonText(object value)
+    {
+        try
+        {
+            return JsonSerializer.Serialize(value);
+        }
+        catch (JsonException e) when (e.InnerException is InvalidOperationException)
+        {
+            throw new FormatException("The JSON value holds text that cannot be written out.", e);
+        }
     }
 
     /// <summary>
