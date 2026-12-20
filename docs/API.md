@@ -2122,6 +2122,7 @@ both.
 | 409 | `LOCK_ACQUISITION_FAILED` | A concurrent schema operation holds the lock — retry |
 | 410 | `EXPORT_EXPIRED` | Downloading an export whose `expiresAt` has passed — its file is no longer kept; request the export again |
 | 412 | `PRECONDITION_FAILED` | A single-row update or delete named an `If-Match` entity tag the row has moved past (or one that can never match — a weak tag) — nothing was written; read the row again. See [Optimistic concurrency](#optimistic-concurrency--etag-and-if-match) |
+| 413 | `REQUEST_TOO_LARGE` | The request body is larger than the server reads: 30,000,000 bytes, on every route. Nothing was written; send the rows in smaller requests |
 | 429 | `RATE_LIMIT_EXCEEDED` | The project has used its request quota for the current window — only answered when [rate limiting](#rate-limiting) is turned on. `Retry-After` says how many seconds until the window resets |
 | 500 | `INTERNAL_ERROR` | Our defect, logged on the server — never your request's fault |
 | 503 | `SECRETS_NOT_CONFIGURED` | A secret-management route was called on a service that has no master secret injected — there is no caller it could tell apart, so it declines rather than issuing credentials to anyone who reaches the port |

@@ -40,6 +40,19 @@ public class GlobalExceptionHandlerTests
     }
 
     [Fact]
+    public async Task A_body_over_the_servers_size_limit_is_the_requests_size_not_a_defect()
+    {
+        // What Kestrel raises when a body passes its limit: the same type, status and words.
+        var (status, body, handled) = await RunAsync(new BadHttpRequestException(
+            "Request body too large. The max request body size is 30000000 bytes.", StatusCodes.Status413PayloadTooLarge));
+
+        handled.Should().BeTrue();
+        status.Should().Be(StatusCodes.Status413PayloadTooLarge);
+        body!.Code.Should().Be("REQUEST_TOO_LARGE");
+        body.Message.Should().Contain("30000000", "the limit is what the caller needs to split the request");
+    }
+
+    [Fact]
     public async Task ValidationException_IsA400_WithItsOwnCodeAndMessage()
     {
         var (status, body, _) = await RunAsync(new ValidationException("age", "must be positive"));

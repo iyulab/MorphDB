@@ -29,6 +29,8 @@ public class DocsErrorCodeParityTests
         "UNAUTHENTICATED", "FORBIDDEN", "ROW_REFERENCED",
         // A data exception (SQLSTATE class 22) a request's computed values raised -- ErrorClassification
         "DATA_EXCEPTION",
+        // A body over the server's size limit -- ErrorClassification
+        "REQUEST_TOO_LARGE",
         // Secret enforcement — the middleware writes its own envelope (it denies before MVC) and
         // the management routes decline when no master secret is injected
         "SECRETS_NOT_CONFIGURED",

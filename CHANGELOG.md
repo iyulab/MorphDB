@@ -11,6 +11,9 @@
   failed this way. Such a statement is now sent again where nothing is lost by it, and a transaction begins with no
   statement prepared, so the request is answered as one sent before the change. Since 0.29.0.
 
+- A request body over the server's limit (30,000,000 bytes) answered `500`. It is `413` `REQUEST_TOO_LARGE`, and the
+  message says the limit.
+
 ## 0.44.1
 
 A fix release: a JSON value holding half of a surrogate pair is refused with `400` instead of answering `500`.

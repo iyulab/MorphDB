@@ -80,6 +80,9 @@ internal static class ErrorClassification
             // number out of range -- never by a fault of this service. It is said as such, once, here, so
             // every door that reads (REST, GraphQL) answers it the same way.
             PostgresException { SqlState: ['2', '2', ..] } => (StatusCodes.Status400BadRequest, "DataError", "DATA_EXCEPTION"),
+            // The server stopped reading a body over its size limit. That is the request's size, not a fault
+            // here, and the server's own words say what the limit is.
+            BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => (StatusCodes.Status413PayloadTooLarge, "PayloadTooLarge", "REQUEST_TOO_LARGE"),
             _ => (StatusCodes.Status500InternalServerError, "InternalError", "INTERNAL_ERROR")
         };
     }
