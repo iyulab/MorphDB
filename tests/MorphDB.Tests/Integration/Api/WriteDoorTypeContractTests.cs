@@ -189,6 +189,9 @@ public class WriteDoorTypeContractTests
             ("transaction", () => _client.PostAsync("/api/batch/transaction", Json(operations), Ct)),
             ("odata post", () => _client.PostAsync($"/odata/{set}", Json(row), Ct)),
             ("odata patch", () => _client.PatchAsync($"/odata/{set}({id})", Json(change), Ct)),
+            ("odata batch", () => _client.PostAsync("/odata/$batch", Json(
+                "{\"requests\":[{\"id\":\"a\",\"method\":\"POST\",\"url\":\"" + set + "\",\"body\":" + row + "},"
+                + "{\"id\":\"b\",\"method\":\"PATCH\",\"url\":\"" + set + "(" + id + ")\",\"body\":" + change + "}]}"), Ct)),
             ("graphql", () => _client.PostAsync("/graphql", Json("{\"query\":\"" + mutation + "\",\"variables\":{\"table\":\"" + table + "\",\"data\":" + row + "}}"), Ct)),
         };
         foreach (var (name, send) in doors)
