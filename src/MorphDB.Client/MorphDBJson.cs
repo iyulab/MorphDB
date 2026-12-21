@@ -43,6 +43,8 @@ internal static class MorphDBJson
 [JsonSerializable(typeof(BulkUpdateWireRequest))]
 [JsonSerializable(typeof(QueryWireRequest))]
 [JsonSerializable(typeof(UpsertWireRequest))]
+[JsonSerializable(typeof(ReplaceWireRequest))]
+[JsonSerializable(typeof(ReplaceResult))]
 [JsonSerializable(typeof(SeedWireRequest))]
 [JsonSerializable(typeof(SeedResult))]
 [JsonSerializable(typeof(AggregationResponse))]

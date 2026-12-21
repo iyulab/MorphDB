@@ -37,6 +37,7 @@ public class WriteDoorInventoryContractTests
         ["PATCH api/batch/data/{table}"] = Matrix + "WriteDoorSystemColumn · WriteDoorUpdateConstraint · WriteDoorAuditColumn · WriteDoorPolicy (update by filter) · WriteDoorUnknownInput (refused input)",
         ["DELETE api/batch/data/{table}"] = Matrix + "WriteDoorAuditColumn (delete by filter) · WriteDoorUnknownInput (refused input)",
         ["PUT api/batch/data/{table}"] = Matrix + "WriteDoorSystemColumn · WriteDoorUpdateConstraint · WriteDoorAuditColumn · WriteDoorPolicy · UpsertKeepsWhatItDidNotSay (rest put upsert) · WriteDoorUnknownInput (refused input)",
+        ["POST api/batch/data/{table}/replace"] = Matrix + "WriteDoorConstraint · WriteDoorType (batch replace) · WriteDoorAuditColumn (replace) · WriteDoorUnknownInput (refused input) · ColumnChangeUnderPreparedStatements · ReplaceRowsContract (atomic)",
         ["POST api/batch/data/{table}/seed"] = Matrix + "the same matrices (seed) · WriteDoorUnknownInput (refused input)",
         ["POST api/bulk/{table}/import/csv"] = Matrix + "WriteDoorConstraint (csv import) · WriteDoorUnknownInput (refused input)",
         ["POST api/bulk/{table}/import/json"] = Matrix + "WriteDoorConstraint (json import) · WriteDoorUnknownInput (refused input)",

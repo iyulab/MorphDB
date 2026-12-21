@@ -33,6 +33,8 @@ public class WriteDoorUnknownInputContractTests
 
     private static readonly string[] CodeIsK = ["code:eq:k"];
 
+    private static readonly string[][] RemoveK = [CodeIsK];
+
     private async Task<(string Table, Guid Id)> TableWithOneRowAsync()
     {
         var table = $"doorin_{Guid.NewGuid():N}"[..30];
@@ -84,6 +86,8 @@ public class WriteDoorUnknownInputContractTests
             ("update by filter", (t, _, q) => Json(HttpMethod.Patch, With($"/api/batch/data/{t}", q),
                 new { data = new { label = "changed" }, filter = CodeIsK })),
             ("delete by filter", (t, _, q) => new HttpRequestMessage(HttpMethod.Delete, With($"/api/batch/data/{t}?filter=code:eq:k", q))),
+            ("batch replace", (t, _, q) => Json(HttpMethod.Post, With($"/api/batch/data/{t}/replace", q),
+                new { remove = RemoveK, records = new[] { new { code = "new", label = "n" } } })),
             ("json import", (t, _, q) => new HttpRequestMessage(HttpMethod.Post, With($"/api/bulk/{t}/import/json", q))
             {
                 Content = new StringContent("[{\"code\":\"new\",\"label\":\"n\"}]", Encoding.UTF8, "application/json"),

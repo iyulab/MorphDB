@@ -68,6 +68,7 @@ public class ColumnChangeUnderPreparedStatementsTests(ApiIntegrationFixture fixt
             ("update", n => client.PatchAsync($"/api/data/{table}/{id}", Json("{\"qty\":" + n + "}"), Ct)),
             ("batch operations", n => client.PostAsync("/api/batch/data", Json(Operations("ops", n)), Ct)),
             ("batch insert", n => client.PostAsync($"/api/batch/data/{table}/insert", Json("[" + Row("bat", n) + "]"), Ct)),
+            ("batch replace", n => client.PostAsync($"/api/batch/data/{table}/replace", Json("{\"remove\":[[\"code:eq:rep" + (n - 1) + "\"]],\"records\":[" + Row("rep", n) + "]}"), Ct)),
             ("upsert", n => client.PutAsync($"/api/batch/data/{table}", Json("{\"data\":{\"code\":\"ups\",\"qty\":" + n + "},\"keyColumns\":[\"code\"]}"), Ct)),
             ("seed", n => client.PostAsync($"/api/batch/data/{table}/seed", Json("{\"records\":[{\"code\":\"seed\",\"qty\":" + n + "}],\"keyColumns\":[\"code\"]}"), Ct)),
             ("transaction", n => client.PostAsync("/api/batch/transaction", Json(Operations("txn", n)), Ct)),

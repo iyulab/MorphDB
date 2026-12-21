@@ -106,6 +106,41 @@ public sealed class BatchClient
     }
 
     /// <summary>
+    /// Replaces a part of one table in one transaction: removes every row one of the <paramref name="remove"/>
+    /// groups selects — the filters of a group all apply, and a row any group selects goes — then inserts
+    /// <paramref name="records"/>. A reader sees the table as it was or as it is after, never in between; if any
+    /// record is refused, nothing changes. Records without an <c>_id</c> are assigned one by the server.
+    /// </summary>
+    /// <exception cref="ArgumentException">Neither rows to remove nor records are given, or a group has no filter.</exception>
+    public async Task<ReplaceResult> ReplaceAsync(
+        string tableName,
+        IReadOnlyList<IReadOnlyList<Filter>> remove,
+        IReadOnlyList<IDictionary<string, object?>> records,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(remove);
+        ArgumentNullException.ThrowIfNull(records);
+        if (remove.Count == 0 && records.Count == 0)
+        {
+            throw new ArgumentException("A replace removes rows, inserts records, or both.", nameof(records));
+        }
+
+        if (remove.Any(group => group.Count == 0))
+        {
+            throw new ArgumentException("Every group of rows to remove names at least one filter, so a replace cannot empty the table by accident.", nameof(remove));
+        }
+
+        var response = await _httpClient.PostAsJsonAsync(
+            $"/api/batch/data/{Uri.EscapeDataString(tableName)}/replace",
+            new ReplaceWireRequest([.. remove.Select(group => (IReadOnlyList<string>)[.. group.Select(DataClient.FilterText)])], records),
+            MorphDBJsonContext.Default.ReplaceWireRequest,
+            cancellationToken);
+        await ErrorEnvelope.EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync(MorphDBJsonContext.Default.ReplaceResult, cancellationToken)
+            ?? throw new MorphDBException("Failed to deserialize replace response");
+    }
+
+    /// <summary>
     /// Seeds a table: each record is inserted, or updates the one whose key columns hold the same values —
     /// so seeding the same records twice leaves the table as seeding them once.
     /// </summary>
@@ -130,6 +165,9 @@ public sealed class BatchClient
 
 /// <summary>The body of <c>PATCH /api/batch/data/{table}</c>.</summary>
 internal sealed record BulkUpdateWireRequest(IDictionary<string, object?> Data, IReadOnlyList<string> Filter);
+
+/// <summary>The body of <c>POST /api/batch/data/{table}/replace</c>.</summary>
+internal sealed record ReplaceWireRequest(IReadOnlyList<IReadOnlyList<string>> Remove, IReadOnlyList<IDictionary<string, object?>> Records);
 
 /// <summary>The body of <c>POST /api/batch/data/{table}/seed</c>.</summary>
 internal sealed record SeedWireRequest(IReadOnlyList<IDictionary<string, object?>> Records, IReadOnlyList<string> KeyColumns);

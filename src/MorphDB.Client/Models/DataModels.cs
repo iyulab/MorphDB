@@ -397,6 +397,16 @@ public sealed class BatchOperationResult
     public int? AffectedRows { get; init; }
 }
 
+/// <summary>What a replace did (mirrors the server's <c>ReplaceResponse</c>).</summary>
+public sealed class ReplaceResult
+{
+    /// <summary>Rows removed, each once however many groups selected it.</summary>
+    public int Removed { get; init; }
+
+    /// <summary>Records inserted.</summary>
+    public int Inserted { get; init; }
+}
+
 /// <summary>
 /// What seeding did (mirrors the server's <c>SeedResponse</c>).
 /// </summary>

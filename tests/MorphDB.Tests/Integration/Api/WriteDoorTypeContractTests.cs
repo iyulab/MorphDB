@@ -183,6 +183,7 @@ public class WriteDoorTypeContractTests
             ("update", () => _client.PatchAsync($"/api/data/{table}/{id}", Json(change), Ct)),
             ("batch operations", () => _client.PostAsync("/api/batch/data", Json(operations), Ct)),
             ("batch insert", () => _client.PostAsync($"/api/batch/data/{table}/insert", Json($"[{row}]"), Ct)),
+            ("batch replace", () => _client.PostAsync($"/api/batch/data/{table}/replace", Json("{\"remove\":[[\"code:eq:replace-none\"]],\"records\":[" + row + "]}"), Ct)),
             ("update by filter", () => _client.PatchAsync($"/api/batch/data/{table}", Json("{\"data\":" + change + ",\"filter\":[\"code:eq:kept\"]}"), Ct)),
             ("upsert", () => _client.PutAsync($"/api/batch/data/{table}", Json("{\"data\":" + row + ",\"keyColumns\":[\"code\"]}"), Ct)),
             ("seed", () => _client.PostAsync($"/api/batch/data/{table}/seed", Json("{\"records\":[" + row + "],\"keyColumns\":[\"code\"]}"), Ct)),

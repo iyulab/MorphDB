@@ -160,4 +160,44 @@ public class ClientBatchContractTests
         values["list"].Should().BeOfType<List<object?>>()
             .Which.Should().Equal(1L, 2L);
     }
+    [Fact]
+    public async Task Replace_sends_groups_of_filters_and_records_the_server_reads_as_its_request()
+    {
+        var handler = new CapturingHandler("""{"removed":2,"inserted":1}""");
+        var client = ClientOver(handler);
+
+        var result = await client.Batch.ReplaceAsync(
+            "products",
+            [
+                [new ClientModels.Filter { Column = "k", Operator = ClientModels.FilterOperator.In, Value = new object[] { "a", "b" } }],
+                [new ClientModels.Filter { Column = "doc", Operator = ClientModels.FilterOperator.Equal, Value = "d" }],
+            ],
+            [new Dictionary<string, object?> { ["k"] = "a" }],
+            TestContext.Current.CancellationToken);
+
+        // BatchController: [Route("api/batch")] + [HttpPost("data/{table}/replace")].
+        handler.Request!.Method.Should().Be(HttpMethod.Post);
+        handler.Request.RequestUri!.AbsolutePath.Should().Be("/api/batch/data/products/replace");
+        var wire = await handler.Request.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var server = JsonSerializer.Deserialize<MorphDB.Service.Controllers.ReplaceRequest>(wire, WebOptions)!;
+        server.Remove!.Select(g => g.Count).Should().Equal(1, 1);
+        server.Remove![0][0].Should().Be("k:in:[\"a\",\"b\"]");
+        server.Records!.Should().ContainSingle();
+        result.Removed.Should().Be(2);
+        result.Inserted.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Replace_with_a_group_without_a_filter_or_with_nothing_to_do_is_refused_before_anything_is_sent()
+    {
+        var handler = new CapturingHandler("""{"removed":0,"inserted":0}""");
+        var client = ClientOver(handler);
+
+        var emptyGroup = () => client.Batch.ReplaceAsync("products", [[]], [new Dictionary<string, object?> { ["k"] = "a" }], TestContext.Current.CancellationToken);
+        var nothing = () => client.Batch.ReplaceAsync("products", [], [], TestContext.Current.CancellationToken);
+
+        await emptyGroup.Should().ThrowAsync<ArgumentException>().WithParameterName("remove");
+        await nothing.Should().ThrowAsync<ArgumentException>();
+        handler.Request.Should().BeNull();
+    }
 }

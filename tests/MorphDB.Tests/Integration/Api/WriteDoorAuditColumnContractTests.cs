@@ -29,6 +29,8 @@ public class WriteDoorAuditColumnContractTests
     private static readonly string[] ByCode = ["code"];
     private static readonly string[] CodeIsK = ["code:eq:k"];
 
+    private static readonly string[][] RemoveK = [CodeIsK];
+
     private readonly ApiIntegrationFixture _fixture;
 
     public WriteDoorAuditColumnContractTests(ApiIntegrationFixture fixture) => _fixture = fixture;
@@ -182,6 +184,7 @@ public class WriteDoorAuditColumnContractTests
         {
             ("rest delete", (p, t, id) => Ok(p.DeleteAsync($"/api/data/{t}/{id}", Ct))),
             ("delete by filter", (p, t, id) => Ok(p.DeleteAsync($"/api/batch/data/{t}?filter=code:eq:k", Ct))),
+            ("replace", (p, t, id) => Ok(p.PostAsJsonAsync($"/api/batch/data/{t}/replace", new { remove = RemoveK }, Ct))),
             ("batch operations delete", (p, t, id) => Ok(p.PostAsJsonAsync("/api/batch/data",
                 new { operations = new[] { new { method = "DELETE", table = t, id } } }, Ct))),
             ("graphql delete", async (p, t, id) =>

@@ -37,6 +37,8 @@ public class WriteDoorConstraintContractTests
     // Upsert and seed match on the unique key; repeating it updates the row, which is what they are for.
     private static readonly string[] ByCode = ["code"];
 
+    private static readonly string[][] RemoveNone = [["code:eq:replace-none"]];
+
     private static readonly string[] ByLabel = ["label"];
 
     private IBulkJobExecutor Executor => _fixture.Api.Services.GetRequiredService<IBulkJobExecutor>();
@@ -111,6 +113,8 @@ public class WriteDoorConstraintContractTests
     [
         ("single insert", async (t, row) => await HttpOutcomeAsync(await _client.PostAsJsonAsync($"/api/data/{t}", row, Ct))),
         ("batch insert", async (t, row) => await HttpOutcomeAsync(await _client.PostAsJsonAsync($"/api/batch/data/{t}/insert", new[] { row }, Ct))),
+        ("batch replace", async (t, row) => await HttpOutcomeAsync(await _client.PostAsJsonAsync($"/api/batch/data/{t}/replace",
+            new { remove = RemoveNone, records = new[] { row } }, Ct))),
         ("batch operations", async (t, row) => await HttpOutcomeAsync(await _client.PostAsJsonAsync("/api/batch/data",
             new { operations = new[] { new { method = "INSERT", table = t, data = row } } }, Ct))),
         ("seed", async (t, row) => await HttpOutcomeAsync(await _client.PostAsJsonAsync($"/api/batch/data/{t}/seed",

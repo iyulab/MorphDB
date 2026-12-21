@@ -17,15 +17,18 @@ namespace MorphDB.Service.Controllers;
 public sealed class BatchController : ControllerBase
 {
     private readonly IMorphDataService _dataService;
+    private readonly IUnitOfWorkFactory _units;
     private readonly IProjectContextAccessor _projectContext;
     private readonly ILogger<BatchController> _logger;
 
     public BatchController(
         IMorphDataService dataService,
+        IUnitOfWorkFactory units,
         IProjectContextAccessor projectContext,
         ILogger<BatchController> logger)
     {
         _dataService = dataService;
+        _units = units;
         _projectContext = projectContext;
         _logger = logger;
     }
@@ -299,6 +302,69 @@ public sealed class BatchController : ControllerBase
     }
 
     /// <summary>
+    /// Replaces a part of one table in one transaction: removes every row that one of the
+    /// <see cref="ReplaceRequest.Remove"/> groups selects — the conditions of a group all apply, and a row
+    /// any group selects goes — then inserts <see cref="ReplaceRequest.Records"/>. A reader sees the table
+    /// as it was or as it is after, never the rows removed and the new ones not yet in. If any record is
+    /// refused, nothing is removed or inserted.
+    /// </summary>
+    [HttpPost("data/{table}/replace")]
+    [ProducesResponseType(typeof(ReplaceResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Replace(
+        string table,
+        [FromBody] ReplaceRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var projectId = GetProjectId();
+        var remove = request.Remove ?? [];
+        var records = request.Records ?? [];
+
+        if (remove.Count == 0 && records.Count == 0)
+        {
+            return BadRequest(new ErrorResponse
+            {
+                Error = "BadRequest",
+                Message = "Nothing to replace: name rows to remove, records to insert, or both",
+                Code = "EMPTY_BATCH"
+            });
+        }
+
+        if (remove.Any(group => !FilterExpressions.Any(group)))
+        {
+            return BadRequest(new ErrorResponse
+            {
+                Error = "BadRequest",
+                Message = "Every group of rows to remove needs at least one condition, so a replace cannot empty the table by accident",
+                Code = "FILTER_REQUIRED"
+            });
+        }
+
+        // Parsed before anything is written: a malformed condition refuses the whole request.
+        var queries = remove.Select(group => FilterExpressions.Apply(_dataService.Query(projectId).From(table), group)).ToList();
+        foreach (var record in records)
+        {
+            if (!record.ContainsKey("_id"))
+            {
+                record["_id"] = Guid.CreateVersion7();
+            }
+        }
+
+        // One unit: the removals and the insert join it, and leaving without the commit undoes them all.
+        await using var unit = _units.Begin();
+        var removed = 0;
+        foreach (var query in queries)
+        {
+            removed += await _dataService.DeleteBatchAsync(projectId, table, query, cancellationToken);
+        }
+
+        var inserted = records.Count == 0 ? 0 : (await _dataService.InsertBatchAsync(projectId, table, records, cancellationToken)).Count;
+        await unit.CommitAsync(cancellationToken);
+
+        return Ok(new ReplaceResponse { Removed = removed, Inserted = inserted });
+    }
+
+    /// <summary>
     /// Seed records — idempotent bulk upsert. Records are inserted if they don't exist
     /// or updated if they match the key columns. Useful for data initialization.
     /// </summary>
@@ -567,6 +633,29 @@ public sealed record BulkUpdateRequest
 
     /// <summary>Conditions selecting the rows to update, one <c>column:operator:value</c> each; all apply.</summary>
     public IReadOnlyList<string>? Filter { get; init; }
+}
+
+/// <summary>Request to replace a part of one table in one transaction.</summary>
+public sealed record ReplaceRequest
+{
+    /// <summary>
+    /// Groups of conditions selecting the rows to remove, one <c>column:operator:value</c> each. The conditions of
+    /// a group all apply; a row any group selects is removed. A group with no condition is refused.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<string>>? Remove { get; init; }
+
+    /// <summary>The records to insert once the rows are removed. Records without an <c>_id</c> are assigned one.</summary>
+    public IReadOnlyList<IDictionary<string, object?>>? Records { get; init; }
+}
+
+/// <summary>What a replace did.</summary>
+public sealed record ReplaceResponse
+{
+    /// <summary>Rows removed, each once however many groups select it.</summary>
+    public int Removed { get; init; }
+
+    /// <summary>Records inserted.</summary>
+    public int Inserted { get; init; }
 }
 
 /// <summary>

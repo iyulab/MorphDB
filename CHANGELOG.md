@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `POST /api/batch/data/{table}/replace` — and `BatchClient.ReplaceAsync` — removes the rows a list of filter
+  groups selects and inserts records, in one transaction. A table kept as the copy of something else used to be
+  rewritten with a bulk delete and a bulk insert, and a reader between the two saw it short; a reader of a replace
+  sees the table before or after, never in between. A group's filters all apply and a row any group selects is
+  removed, so rows can be selected by more than one column at once. A group with no filter is refused
+  (`FILTER_REQUIRED`); a refused record leaves the table as it was.
+
 ## 0.44.3
 
 A fix release: a request that cannot reach the database answers `503`, and a view read after the view was

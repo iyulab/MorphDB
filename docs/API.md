@@ -375,8 +375,44 @@ PATCH  /api/batch/data/{table}                 # Update many, selected by filter
 DELETE /api/batch/data/{table}?filter=...      # Delete many, selected by filter
 PUT    /api/batch/data/{table}                 # Upsert one record, matched on key columns (201 inserted, 200 updated)
 POST   /api/batch/data/{table}/seed            # Seed rows: upsert each, report inserted and updated
+POST   /api/batch/data/{table}/replace         # Remove rows and insert records, in one transaction
 POST   /api/batch/transaction                  # Atomic cross-entity operations
 ```
+
+#### Replace a part of a table
+
+*Since 0.45.0.* `POST /api/batch/data/{table}/replace` removes the rows that its `remove` groups select and
+inserts its `records`, in one transaction. A reader sees the table as it was before or as it is after — never
+with the rows removed and the new ones not yet in, as it can between a bulk delete and a bulk insert sent as
+two requests. It is the route for a table kept as the copy of something else, rewritten as the source changes.
+
+```http
+POST /api/batch/data/orders/replace
+Content-Type: application/json
+
+{
+  "remove": [
+    ["order_no:in:[\"A-1\",\"A-2\"]"],
+    ["source_doc:eq:d-17", "status:neq:archived"]
+  ],
+  "records": [
+    { "order_no": "A-1", "source_doc": "d-18", "status": "open" }
+  ]
+}
+```
+
+- `remove` is a list of groups, each a list of `column:operator:value` conditions in the filter language of
+  the other batch routes. The conditions of one group all apply; a row that any group selects is removed. A
+  group with no condition is refused with `400 FILTER_REQUIRED`, so a replace cannot empty the table by
+  accident. On a soft-delete table rows are marked deleted, as a bulk delete marks them.
+- `records` are inserted once the rows are removed; a record without `_id` is assigned one.
+- Either may be empty, not both (`400 EMPTY_BATCH`).
+- If any record is refused (a required column missing, a constraint, a check), nothing is removed or
+  inserted, and the answer is the refusal that record met.
+- The answer is `200` with `{ "removed": <rows>, "inserted": <records> }` — a row two groups select is
+  removed, and counted, once.
+- One request is bounded by the body size limit (`413` beyond it): split a large replace into several,
+  each atomic on its own.
 
 An operation names a **table and a data method** — it is not an embedded HTTP request:
 
