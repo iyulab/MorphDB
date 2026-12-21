@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.45.1
+
+A fix release: changing whether a column may be empty now changes the column itself. Nothing else changes, and a
+`0.45.0` client works with `0.45.1`.
 
 ### Fixed
 
