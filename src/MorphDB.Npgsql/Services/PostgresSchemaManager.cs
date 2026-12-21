@@ -968,6 +968,12 @@ public sealed class PostgresSchemaManager : ISchemaManager
                 }
             }
 
+            if (ex.SqlState == PostgresErrorCodes.NotNullViolation)
+            {
+                throw new SchemaException("COLUMN_HAS_EMPTY_VALUES",
+                    $"Column '{column.LogicalName}' cannot be made required: some rows have no value in it. Give them one, then require the column.", ex);
+            }
+
             throw new SchemaException("DDL_EXECUTION_FAILED",
                 $"Column modification DDL failed: {ex.MessageText}", ex);
         }
@@ -1008,6 +1014,18 @@ public sealed class PostgresSchemaManager : ISchemaManager
                 table.PhysicalName, column.PhysicalName, newNativeType);
             await connection.ExecuteAsync(new CommandDefinition(
                 alterTypeSql, transaction: transaction, cancellationToken: cancellationToken));
+        }
+
+        // Nullability: the column's own constraint, so a write PostgreSQL takes matches what the metadata
+        // says. Requiring a column that some row leaves empty is refused by PostgreSQL, and the whole change
+        // with it.
+        if (request.IsNullable is { } nullable && nullable != column.IsNullable)
+        {
+            var nullabilitySql = nullable
+                ? DdlBuilder.BuildDropNotNull(table.PhysicalName, column.PhysicalName)
+                : DdlBuilder.BuildSetNotNull(table.PhysicalName, column.PhysicalName);
+            await connection.ExecuteAsync(new CommandDefinition(
+                nullabilitySql, transaction: transaction, cancellationToken: cancellationToken));
         }
 
         // Unique constraint change

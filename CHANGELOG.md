@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Changing whether a column may be empty (`PATCH /api/schema/tables/{t}/columns/{c}` with `nullable`) changed the
+  column's metadata and left the column itself as it was. A column made required kept the rows that had no value
+  in it, and the request was answered `200`; a column made optional still refused an empty value, as a database
+  error rather than the column's own rule. The change now applies to the column: making a column optional lets an
+  empty value in, and making it required while a row has no value in it is refused with
+  `400 COLUMN_HAS_EMPTY_VALUES` and changes nothing.
+
 ## 0.45.0
 
 A feature release: a route that replaces part of a table in one transaction, so a reader never sees the

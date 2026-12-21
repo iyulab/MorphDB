@@ -1333,7 +1333,7 @@ All fields except `version` are optional. Only provided fields are changed.
 |-------|-------------|
 | `name` | New logical column name |
 | `type` | New data type (safe type widening only: integer→biginteger→decimal, *→text) |
-| `nullable` | Whether the column allows null |
+| `nullable` | Whether the column allows null — on the column itself, so PostgreSQL holds it. Making a column required while some row has no value in it is refused with `400 COLUMN_HAS_EMPTY_VALUES` and changes nothing (*Since 0.45.1* — until then only the metadata changed: a column made required kept its empty rows, and one made optional still refused an empty value) |
 | `unique` | Whether the column has a unique constraint (physical DDL) |
 | `check` | Check expression (virtual constraint) — see [Expression fields](#expression-fields). It names columns, this one included, by the names they have after the change (`new_column_name` above). A blank `check` (`""` or spaces) clears the column's CHECK; a change without `check` keeps it, including one that changes `type` (a release before 0.42.0 deletes it then) |
 | `default` | Default value — see [Expression fields](#expression-fields) |
