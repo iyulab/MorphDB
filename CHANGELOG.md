@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.45.0
+
+A feature release: a route that replaces part of a table in one transaction, so a reader never sees the
+table between the delete and the insert. Nothing else changes, and a `0.44.3` client works with `0.45.0`.
 
 ### Added
 
