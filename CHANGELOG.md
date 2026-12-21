@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.44.3
+
+A fix release: a request that cannot reach the database answers `503`, and a view read after the view was
+redefined is no longer failed. Nothing else changes, and a `0.44.2` client works with `0.44.3`.
 
 ### Fixed
 
