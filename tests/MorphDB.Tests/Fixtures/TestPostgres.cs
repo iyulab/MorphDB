@@ -33,6 +33,10 @@ public static class TestPostgres
             .WithDatabase(database)
             .WithUsername("test")
             .WithPassword("test")
+            // The cluster lives in memory: it is thrown away with the container, and a machine whose Docker
+            // disk is full can still run the tests.
+            .WithEnvironment("PGDATA", "/pgdata/data")
+            .WithTmpfsMount("/pgdata")
             .WithResourceMapping(
                 FilePath.Of(Path.Combine(AppContext.BaseDirectory, "init.sql")),
                 DirectoryPath.Of("/docker-entrypoint-initdb.d/"))
