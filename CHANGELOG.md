@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Docs
+
+- What MorphDB costs over direct SQL is measured and can be measured again: `benchmarks/run.sh`, with its results and what they do not say in
+  `benchmarks/README.md`.
+
 ## 0.45.1
 
 A fix release: changing whether a column may be empty now changes the column itself. Nothing else changes, and a

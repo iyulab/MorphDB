@@ -339,6 +339,7 @@ await dataService.InsertAsync(projectId, "customers", new Dictionary<string, obj
 | Document | Description |
 |----------|-------------|
 | [Philosophy](docs/PHILOSOPHY.md) | Project vision, principles, and scope |
+| [Benchmarks](benchmarks/README.md) | What MorphDB costs over direct SQL, and how to measure it |
 | [Architecture](docs/ARCHITECTURE.md) | System design and layer structure |
 | [API Reference](docs/API.md) | REST, GraphQL, OData, WebSocket endpoints |
 | [Changelog](CHANGELOG.md) | Release history |
