@@ -592,10 +592,18 @@ public class SecretEnforcementTests
 
         await EnforcedClient(issued).GetAsync("/api/schema/tables", TestContext.Current.CancellationToken);
 
-        var auditService = _fixture.Api.Services.GetRequiredService<IAuditService>();
-        var entries = await auditService.QueryAsync(_fixture.Api.ProjectId, new AuditLogQuery(), TestContext.Current.CancellationToken);
+        var listed = await master.GetFromJsonAsync<List<SecretResponse>>("/api/security/secrets", TestContext.Current.CancellationToken);
+        var subject = listed!.First(s => s.Name == "audit-subject").SecretId.ToString();
 
-        var serialized = JsonSerializer.Serialize(entries);
+        // The audit log is written after the request is answered, so the entry is waited for.
+        var auditService = _fixture.Api.Services.GetRequiredService<IAuditService>();
+        var serialized = "";
+        for (var deadline = DateTime.UtcNow.AddSeconds(15); DateTime.UtcNow < deadline && !serialized.Contains(subject, StringComparison.Ordinal);)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+            serialized = JsonSerializer.Serialize(
+                await auditService.QueryAsync(_fixture.Api.ProjectId, new AuditLogQuery(), TestContext.Current.CancellationToken));
+        }
 
         serialized.Should().NotContain(issued,
             "an issued secret written into the audit trail is a credential stored in cleartext, " +
@@ -605,10 +613,7 @@ public class SecretEnforcementTests
 
         // The other half: an audit trail that cannot say who acted is worth less than one that can,
         // and now that the caller is identified there is no reason to keep recording nobody.
-        var listed = await master.GetFromJsonAsync<List<SecretResponse>>("/api/security/secrets", TestContext.Current.CancellationToken);
-        var subject = listed!.First(s => s.Name == "audit-subject");
-
-        serialized.Should().Contain(subject.SecretId.ToString(),
+        serialized.Should().Contain(subject,
             "the secret's id names the actor without being the credential");
     }
 
