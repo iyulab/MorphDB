@@ -63,7 +63,7 @@
   <ItemGroup>
     <!-- TODO(upstream): drop when Serilog.Settings.Configuration 11.0.1 (via Microsoft.Extensions.DependencyModel 11.0.0) moves past the vulnerable version. -->
     <PackageVersion Include="System.Text.Json" Version="11.0.1" />
-    <!-- TODO(upstream): drop when Microsoft.IdentityModel.Tokens 8.25.0 moves past the vulnerable version. -->
+    <!-- TODO(upstream): drop when Microsoft.AspNetCore.Authentication.JwtBearer asks for Microsoft.IdentityModel 8.26.0 or later (11.0.1 asks for 8.19.2, which resolves the vulnerable version). -->
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
   </ItemGroup>
 </Project>
