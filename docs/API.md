@@ -541,7 +541,7 @@ X-Project-Id: <project id>
 ```
 
 A column takes its value from a `source` (a column of the base table, or `table.column` of a joined one) or from an
-`expression` over those columns (with the [functions an expression may use](#functions-in-an-expression)), and is read under its `alias`; `aggregation` and a top-level `groupBy` make an aggregate view. `filters`
+`expression` over those columns (with the [functions an expression may use](#functions-in-an-expression)), and is read under its `alias`; `aggregation` (`count` `sum` `avg` `min` `max` `array_agg` `string_agg` `first` `last`) and a top-level `groupBy` make an aggregate view. `filters`
 are the view's own and always apply; `joins`, `orderBy`, `limit`, `distinct`, `materialized`, `refreshPolicy`,
 `refreshSchedule` and `description` are as the request names them. A view that names **no columns** (and does not
 group) selects every column of its base table by the name the table's own reads use, with `_id`, `_created_at` and

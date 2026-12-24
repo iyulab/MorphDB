@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A view column's `aggregation` the service does not know was dropped, and the view answered its rows unaggregated. It is
+  refused with `400 INVALID_ARGUMENT`, naming the ones there are.
+- `DELETE /api/security/policies/{policyId}` answered `204` for a policy the project does not have. It answers `404`, as
+  changing one does.
+
 ## 0.46.0
 
 A security release: an expression in a view, a policy or an index can no longer read outside its own tables. Some

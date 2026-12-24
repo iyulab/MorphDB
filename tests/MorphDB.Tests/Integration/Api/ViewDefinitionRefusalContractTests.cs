@@ -61,6 +61,22 @@ public class ViewDefinitionRefusalContractTests
             "a refused replacement leaves the view as it was");
     }
 
+    /// <summary>An aggregation the service does not know used to be dropped, and the view answered the rows as if none had been asked for.</summary>
+    [Fact]
+    public async Task An_aggregation_the_service_does_not_know_is_refused_naming_the_ones_it_does()
+    {
+        var (orders, _) = await SeedTablesAsync();
+
+        var response = await _client.PostAsync("/api/views", new StringContent(
+            $$"""{ "name": "agg_{{orders}}", "baseTable": "{{orders}}", "columns": [ { "source": "at", "alias": "x", "aggregation": "median" } ] }""",
+            Encoding.UTF8, "application/json"), Ct);
+        var text = await response.Content.ReadAsStringAsync(Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, text);
+        JsonElement.Parse(text).GetProperty("code").GetString().Should().Be("INVALID_ARGUMENT");
+        text.Should().Contain("median").And.Contain("string_agg");
+    }
+
     /// <summary>
     /// Two more definition mistakes that used to pass for fine or surface as a 500: a filter value that is
     /// not of its column's type (PostgreSQL refuses it when the view is created), and a negative limit

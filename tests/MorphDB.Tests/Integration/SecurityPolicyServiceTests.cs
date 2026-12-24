@@ -200,6 +200,9 @@ public class SecurityPolicyServiceTests
 
         (await _policies.GetPolicyAsync(projectId, created.Id, TestContext.Current.CancellationToken)).Should().BeNull();
         (await OwnersReadByAsync(table, caller)).Should().HaveCount(1, "no policy remains to constrain the read");
+
+        var again = () => _policies.DeletePolicyAsync(projectId, created.Id, TestContext.Current.CancellationToken);
+        await again.Should().ThrowAsync<NotFoundException>("a policy that is not there was not deleted");
     }
 
     /// <summary>

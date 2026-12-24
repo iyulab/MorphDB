@@ -494,7 +494,7 @@ public sealed class ViewController : ControllerBase
         };
     }
 
-    private static AggregationFunction? ParseAggregation(string aggregation)
+    private static AggregationFunction ParseAggregation(string aggregation)
     {
         return aggregation.ToLowerInvariant() switch
         {
@@ -507,7 +507,8 @@ public sealed class ViewController : ControllerBase
             "stringagg" or "string_agg" => AggregationFunction.StringAgg,
             "first" => AggregationFunction.First,
             "last" => AggregationFunction.Last,
-            _ => null
+            _ => throw new ArgumentException(
+                $"Unknown aggregation '{aggregation}'. Supported: count, sum, avg, min, max, array_agg, string_agg, first, last.")
         };
     }
 

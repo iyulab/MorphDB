@@ -300,11 +300,8 @@ public sealed class SecurityPolicyService : ISecurityPolicyService
         Guid policyId,
         CancellationToken cancellationToken = default)
     {
-        var existing = await GetPolicyAsync(projectId, policyId, cancellationToken);
-        if (existing is null)
-        {
-            return;
-        }
+        var existing = await GetPolicyAsync(projectId, policyId, cancellationToken)
+            ?? throw new NotFoundException("Policy", policyId.ToString());
 
         var table = await _metadataRepository.GetTableByIdAsync(existing.TableId, includeColumns: true, cancellationToken);
 

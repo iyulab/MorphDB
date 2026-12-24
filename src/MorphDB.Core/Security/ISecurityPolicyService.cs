@@ -73,6 +73,7 @@ public interface ISecurityPolicyService
     /// <param name="projectId">The project ID.</param>
     /// <param name="policyId">The policy ID.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="Exceptions.NotFoundException">The project has no such policy.</exception>
     Task DeletePolicyAsync(
         Guid projectId,
         Guid policyId,
