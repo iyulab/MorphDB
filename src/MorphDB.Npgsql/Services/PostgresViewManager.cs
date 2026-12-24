@@ -304,6 +304,8 @@ public sealed class PostgresViewManager : IViewManager
             throw new InvalidOperationException($"View '{view.LogicalName}' is not a materialized view.");
         }
 
+        ViewQueryBuilder.ValidateInlineExpressions(view.Definition);
+
         // Acquire advisory lock
         await using var lockHandle = await _lockManager.AcquireDdlLockAsync(
             $"view:refresh:{viewId}",
@@ -395,6 +397,8 @@ public sealed class PostgresViewManager : IViewManager
         {
             throw new NotFoundException("View", request.ViewName);
         }
+
+        ViewQueryBuilder.ValidateInlineExpressions(view.Definition);
 
         // Build query against the view
         var parameters = new UntypedParameters();

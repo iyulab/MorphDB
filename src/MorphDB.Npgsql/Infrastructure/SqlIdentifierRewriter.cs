@@ -60,7 +60,7 @@ internal static partial class SqlIdentifierRewriter
     }
 
     /// <summary>The name as a fragment writes it: bare when it can stand so, otherwise double-quoted.</summary>
-    public static string Written(string name) => BareIdentifier().IsMatch(name) ? name : DdlBuilder.QuoteIdentifier(name);
+    public static string Written(string name) => BareIdentifier().IsMatch(name) && !InlineExpressionValidator.NeedsQuotes(name) ? name : DdlBuilder.QuoteIdentifier(name);
 
     private static string Translate(string token, Func<string, string?> map)
     {

@@ -29,7 +29,9 @@ public class IndexDefinitionRefusalContractTests
     [Theory]
     [InlineData("no_such_column > 0", "a column the table does not have")]
     [InlineData("no_such_function(qty) > 0", "a function that does not exist")]
-    [InlineData("qty > random()", "a volatile function, which an index predicate may not use")]
+    [InlineData("qty > random()", "a function an expression may not call")]
+    [InlineData("now() > '2030-01-01'", "a function whose value changes, which an index predicate may not use")]
+    [InlineData("upper(qty) = 'A'", "a function that does not take the column's type")]
     [InlineData("qty > 'abc'", "a value that is not of the column's type")]
     public async Task An_index_predicate_PostgreSQL_cannot_accept_is_a_400_not_a_500(string predicate, string because)
     {

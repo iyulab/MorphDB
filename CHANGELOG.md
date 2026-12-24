@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Security
+
+- An expression could read outside its project. A view's join conditions and column expressions, a policy's expression and
+  an index `where` are run with the service's own database role, and a query inside one, or a function that runs
+  a query or reads a file or a setting, was run as written. A secret confined to one project may declare views and policies,
+  so it could read other projects' rows and the service's own tables. Every release up to 0.45.1 is
+  affected; **upgrade if you issue secrets with a `projectId`**, or if anyone who may change a schema should not read the whole database.
+  An expression now holds the columns of its own tables, operators, literals and
+  [a list of functions](docs/API.md#functions-in-an-expression), and everything else is refused with `400 INVALID_EXPRESSION`.
+- Text written as `E'…'`, `U&'…'` or `$$…$$` was read by other rules than PostgreSQL's, so the check for a statement
+  separator or an unbalanced parenthesis could be passed by hiding one behind it. These forms are refused.
+
+### Breaking
+
+- An expression that holds a query, a function outside the list, or a cast to `regclass` and its like is refused. **What to do**:
+  read another table through a view's `joins`, a lookup or a rollup instead of a query; write a column named `select` or
+  `table` in double quotes.
+- A view stored with such an expression is not read or refreshed — `400 INVALID_EXPRESSION` — until it is changed or
+  deleted, and a policy stored with one admits no row but to the master secret; the service log names the policy at each start. **Before upgrading**, look through the
+  expressions `GET /api/views/{name}` and `GET /api/security/policies/{tableName}` show.
+
 ### Docs
 
 - What MorphDB costs over direct SQL is measured and can be measured again: `benchmarks/run.sh`, with its results and what they do not say in

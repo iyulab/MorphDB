@@ -1470,13 +1470,21 @@ public sealed class PostgresSchemaManager : ISchemaManager
     /// the DDL needs the names the table is stored under. A name that is no column of the table is left as
     /// written (it may be a keyword or a function), and PostgreSQL then refuses the definition.
     /// </summary>
-    private static string? TranslateIndexPredicate(string? predicate, TableMetadata table) =>
-        string.IsNullOrWhiteSpace(predicate)
-            ? predicate
-            : SqlIdentifierRewriter.Rewrite(predicate, token =>
-                table.Columns.FirstOrDefault(c => c.LogicalName == token) is { } column
-                    ? DdlBuilder.QuoteIdentifier(column.PhysicalName)
-                    : token.StartsWith('_') ? DdlBuilder.QuoteIdentifier(token) : null);
+    private static string? TranslateIndexPredicate(string? predicate, TableMetadata table)
+    {
+        if (string.IsNullOrWhiteSpace(predicate))
+        {
+            return predicate;
+        }
+
+        // Before the names are replaced: a refusal quotes the predicate, and must quote it as it was written.
+        InlineExpressionValidator.Validate(predicate, "Index predicate");
+
+        return SqlIdentifierRewriter.Rewrite(predicate, token =>
+            table.Columns.FirstOrDefault(c => c.LogicalName == token) is { } column
+                ? DdlBuilder.QuoteIdentifier(column.PhysicalName)
+                : token.StartsWith('_') ? DdlBuilder.QuoteIdentifier(token) : null);
+    }
 
     public async Task DeleteIndexAsync(
         Guid indexId,

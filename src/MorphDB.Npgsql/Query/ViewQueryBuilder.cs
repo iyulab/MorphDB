@@ -448,7 +448,11 @@ public sealed class ViewQueryBuilder
         return DdlBuilder.QuoteIdentifier(logicalName);
     }
 
-    private static void ValidateInlineExpressions(ViewDefinition definition)
+    /// <summary>
+    /// Refuses a definition whose join condition or column expression is not one a view may hold. A view a release before
+    /// this gate stored may hold one, so a read asks too: what is refused when declared is refused when read.
+    /// </summary>
+    internal static void ValidateInlineExpressions(ViewDefinition definition)
     {
         if (definition.Limit is < 0)
         {
