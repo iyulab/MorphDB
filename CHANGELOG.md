@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.46.0
+
+A security release: an expression in a view, a policy or an index can no longer read outside its own tables. Some
+expressions accepted until now are refused — read "Breaking" before upgrading. A `0.45.x` client works with `0.46.0`.
 
 ### Security
 
