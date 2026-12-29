@@ -170,10 +170,12 @@ public sealed class MorphHubTests : IAsyncLifetime
     /// </summary>
     private static async Task<string?> AssertRefusedAsync(HubConnection connection)
     {
-        string? closedMessage = null;
+        // The client moves to Disconnected before it raises Closed, so the state alone does not say
+        // the reason has arrived — wait for the event that carries it.
+        var closed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         connection.Closed += ex =>
         {
-            closedMessage = ex?.Message;
+            closed.TrySetResult(ex?.Message);
             return Task.CompletedTask;
         };
 
@@ -187,17 +189,12 @@ public sealed class MorphHubTests : IAsyncLifetime
             return ex.Message;
         }
 
-        var deadline = Task.Delay(TimeSpan.FromSeconds(5));
-        while (connection.State == HubConnectionState.Connected && !deadline.IsCompleted)
-        {
-            await Task.Delay(50);
-        }
+        // A connection that names no project must not remain connected: no Closed event in time fails here.
+        var reason = await closed.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
-        connection.State.Should().Be(
-            HubConnectionState.Disconnected,
-            "a connection that does not name a project must not remain connected");
+        connection.State.Should().Be(HubConnectionState.Disconnected);
 
-        return closedMessage;
+        return reason;
     }
 
     #endregion
