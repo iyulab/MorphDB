@@ -2,9 +2,9 @@
 
 > **This document describes `main`, which is ahead of what you can run.** Anything here the
 > published image does not serve yet carries a **Since x.y.z** marker naming the release that will
-> bring it. Everything else is in the published version, **0.47.0** — the one the README pins.
+> bring it. Everything else is in the published version, **0.48.0** — the one the README pins.
 > To read the reference for a release rather than for `main`, open this file at its tag:
-> `docs/API.md` at `v0.47.0`.
+> `docs/API.md` at `v0.48.0`.
 >
 > The marker is one-directional by nature: it can say that a documented behaviour is unreleased,
 > and no check can find a behaviour someone forgot to mark. What is held is that a marker names a
@@ -215,7 +215,7 @@ accepted names, derived from the same table the server uses.
 
 ### Time zone
 
-Everything is read and computed in UTC, whatever zone the service or the database server runs in. An
+*Since 0.48.0.* Everything is read and computed in UTC, whatever zone the service or the database server runs in. An
 instant written without an offset (`2026-12-29T03:00:00`) is UTC on every door — a write, an import, a default, a filter,
 a CHECK — and one written with an offset is the instant it names. A `date` or `time` column stores the day or the time of
 day as written; one written as an instant with an offset is stored as its UTC day or time. The date functions of a
@@ -1233,7 +1233,7 @@ not request-body switches.
 
 A CHECK is judged on the row a change leaves behind, not on the request alone: `hi >= lo` with only `hi` in the request
 compares it with the `lo` the row stores, and a change to `lo` is held by the CHECK on `hi`. A CHECK none of whose columns
-the request names is not asked again. It holds for changes made at the same moment too: of two requests that each change
+the request names is not asked again. It holds for changes made at the same moment too (*Since 0.48.0*): of two requests that each change
 one side of it and would break it together, one is refused. An update by filter that would break the CHECK on any row it
 matches is refused whole and changes no row.
 
@@ -1541,7 +1541,7 @@ A formula column is declared like any other column — in `POST /api/schema/tabl
 |-------|-------------|
 | `formula` | The expression. Required. |
 | `returnType` | The type the expression evaluates to, one of the [column types](#column-types). Defaults to `text`. |
-| `onUndefined` | What a row reads when an operation of the formula has no result for it. `fail` (the default) refuses the read; `null` leaves the value empty and the read goes on. See below. |
+| `onUndefined` | *Since 0.48.0.* What a row reads when an operation of the formula has no result for it. `fail` (the default) refuses the read; `null` leaves the value empty and the read goes on. See below. |
 | `outputFormat` | Optional presentation hint stored with the column (a format string); the API does not apply it. |
 
 A formula column is **virtual**: no column is created in storage, and the value is computed when a
@@ -1577,7 +1577,7 @@ reason — and a table declared with such a formula is not created at all.
 | Boolean | `AND` `OR` `NOT` |
 | Conversion | `CAST` `TO_TEXT` `TO_NUMBER` `TO_DATE` `TO_BOOLEAN` |
 
-**Division.** In a formula that returns `decimal`, `/` keeps the fraction of two integers: `{a} / {b}` with `7` and `2` is
+**Division** (*Since 0.48.0*; an earlier release drops the fraction). In a formula that returns `decimal`, `/` keeps the fraction of two integers: `{a} / {b}` with `7` and `2` is
 `3.5`. In one that returns `integer` or `biginteger` it is whole-number division, `3`.
 
 **An operation with no result.** A division or `MOD` by zero, `SQRT` of a negative number, `LOG` or `LOG10` of a number

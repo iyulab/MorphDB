@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.48.0
+
+A CHECK holds against changes made at the same moment, values mean the same whatever zone the server is in, and one row a formula
+cannot compute no longer has to refuse the read of a table. A `0.47.x` client works with `0.48.0`. Two things read differently after
+the upgrade: a formula that divides integers and returns `decimal` keeps the fraction, and on a server that is not in UTC an instant
+written without an offset is UTC.
 
 ### Added
 
