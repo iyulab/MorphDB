@@ -20,6 +20,7 @@ internal static class PostgresWriteRefusal
         pg.SqlState is PostgresErrorCodes.NotNullViolation
             or PostgresErrorCodes.UniqueViolation
             or PostgresErrorCodes.ForeignKeyViolation
+            or PostgresErrorCodes.RestrictViolation
             or PostgresErrorCodes.InsufficientPrivilege
             or PostgresErrorCodes.DatatypeMismatch
             or PostgresErrorCodes.InvalidTextRepresentation;
@@ -65,6 +66,13 @@ internal static class PostgresWriteRefusal
             // column, so it is not repeated.
             return new MorphDB.Core.Exceptions.ValidationException(
                 "A value in this request cannot be read as its column's type.");
+        }
+
+        // A relation declared to restrict has a code of its own since PostgreSQL 18, and only a row that is
+        // still pointed at raises it -- by a row of this same table too.
+        if (pg.SqlState == PostgresErrorCodes.RestrictViolation)
+        {
+            return new MorphDB.Core.Exceptions.RowReferencedException(table.LogicalName);
         }
 
         // The same code answers both directions of a foreign key. PostgreSQL names the referencing

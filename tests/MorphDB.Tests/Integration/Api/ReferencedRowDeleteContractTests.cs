@@ -23,7 +23,7 @@ public sealed class ReferencedRowDeleteContractTests
 
     private sealed record Family(string Parents, string Children, Guid Parent, Guid Child);
 
-    private async Task<Family> SetupAsync()
+    private async Task<Family> SetupAsync(string? onDelete = null)
     {
         var ct = TestContext.Current.CancellationToken;
         var s = Guid.NewGuid().ToString("N")[..8];
@@ -46,6 +46,7 @@ public sealed class ReferencedRowDeleteContractTests
             SourceColumn = "parent_id",
             TargetTable = parents,
             TargetColumn = "_id",
+            OnDelete = onDelete ?? "no-action",
         }, ct));
 
         var parent = await InsertAsync(parents, new Dictionary<string, object?> { ["label"] = "p" });
@@ -53,11 +54,13 @@ public sealed class ReferencedRowDeleteContractTests
         return new Family(parents, children, parent, child);
     }
 
-    [Fact]
-    public async Task A_rest_delete_of_a_referenced_row_says_it_is_still_referenced()
+    [Theory]
+    [InlineData("no-action")]
+    [InlineData("restrict")]
+    public async Task A_rest_delete_of_a_referenced_row_says_it_is_still_referenced(string onDelete)
     {
         var ct = TestContext.Current.CancellationToken;
-        var f = await SetupAsync();
+        var f = await SetupAsync(onDelete);
 
         var response = await _client.DeleteAsync($"/api/data/{f.Parents}/{f.Parent}", ct);
         var payload = await response.Content.ReadAsStringAsync(ct);
