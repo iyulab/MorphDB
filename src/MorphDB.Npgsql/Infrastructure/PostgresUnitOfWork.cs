@@ -23,6 +23,50 @@ public sealed class PostgresUnitOfWorkFactory(MorphConnectionFactory connections
         return new OwnedUnit(transaction, ConnectionScope.Begin(transaction));
     }
 
+    /// <summary>
+    /// Runs a write that is kept only when <paramref name="keep"/> accepts its result: in a transaction of its own, or,
+    /// inside a unit of work, behind a savepoint of it — so a write that is not kept leaves nothing for the unit to commit.
+    /// </summary>
+    internal async Task<T> RunAsync<T>(Func<Task<T>> write, Func<T, bool> keep, CancellationToken cancellationToken)
+    {
+        if (ConnectionScope.Current is { } outer)
+        {
+            var (_, transaction) = await outer.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.SaveAsync(WriteSavepoint, cancellationToken).ConfigureAwait(false);
+            var kept = false;
+            try
+            {
+                var within = await write().ConfigureAwait(false);
+                kept = keep(within);
+                return within;
+            }
+            finally
+            {
+                // A connection that is gone has nothing to undo, and the failure that ended it is the one to report.
+                if (transaction.Connection is { State: System.Data.ConnectionState.Open })
+                {
+                    if (!kept)
+                    {
+                        await transaction.RollbackAsync(WriteSavepoint, CancellationToken.None).ConfigureAwait(false);
+                    }
+
+                    await transaction.ReleaseAsync(WriteSavepoint, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+        }
+
+        await using var unit = Begin();
+        var result = await write().ConfigureAwait(false);
+        if (keep(result))
+        {
+            await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    private const string WriteSavepoint = "morphdb_write";
+
     private sealed class OwnedUnit(UnitTransaction transaction, IDisposable scope) : IUnitOfWork
     {
         public Task CommitAsync(CancellationToken cancellationToken = default) => transaction.CommitAsync(cancellationToken);

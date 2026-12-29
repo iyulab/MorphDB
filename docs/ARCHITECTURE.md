@@ -217,7 +217,9 @@ write pipeline validates the same rules ahead of it, so a caller's mistake answe
 before it ever reaches a physical violation (and a physical violation that does surface is
 translated to the same error contract). The one deliberate exception is CHECK: its expressions
 live in the logical-name world, so it stays application-layer — materializing it physically would
-tie every rename to a constraint rebuild.
+tie every rename to a constraint rebuild. A CHECK that reads a column the request does not write is judged
+on the row the statement returns, inside its transaction: the row is locked by then, so a change made at the
+same moment to the other column cannot slip past it, and a refusal undoes the write.
 
 ### Physical vs Virtual Constraints
 

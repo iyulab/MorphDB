@@ -195,7 +195,7 @@ public sealed class PostgresDataService : IMorphDataService
         // update set `qty` to -1 under `qty >= 0` and every row it matched took it. Required, unique and
         // reference constraints are physical and refuse in the statement itself, so only the CHECKs run
         // here. A CHECK that compares the changed column with one the request does not carry is judged
-        // against that column of each row the statement matches (below), the way a single update judges it.
+        // on each row the statement writes (below), the way a single update judges it.
         var checkOnly = new WriteOptions
         {
             ValidateRequired = false,
@@ -231,8 +231,6 @@ public sealed class PostgresDataService : IMorphDataService
             whereSql = $"({whereSql}) AND {SystemColumns.DeletedAt} IS NULL";
         }
 
-        await RefuseRowsThatWouldBreakACheckAsync(table, data, whereSql, whereParams, tableName, cancellationToken);
-
         if (setColumns.Count > 0)
         {
             setColumns = WithSystemColumns(table, setColumns, valuesDict);
@@ -240,11 +238,17 @@ public sealed class PostgresDataService : IMorphDataService
 
         var sql = DmlBuilder.BuildBatchUpdate(table.PhysicalName, setColumns, whereSql);
 
-        await using var lease = await _connections.LeaseAsync(cancellationToken);
         try
         {
+            var split = Pipeline.Validators.CheckValidator.SplitChecks(table, data);
+            if (split.Count > 0)
+            {
+                return await UpdateHoldingChecksAsync(table, split, data, sql, values, tableName, cancellationToken);
+            }
+
+            await using var lease = await _connections.LeaseAsync(cancellationToken);
             return await lease.RunAsync((db, tx) => db.ExecuteAsync(
-                new CommandDefinition(sql, values, cancellationToken: cancellationToken)));
+                new CommandDefinition(sql, values, transaction: tx, cancellationToken: cancellationToken)));
         }
         catch (PostgresException pg) when (Pipeline.PostgresWriteRefusal.IsCallersMistake(pg))
         {
@@ -258,39 +262,45 @@ public sealed class PostgresDataService : IMorphDataService
 
 
     /// <summary>
-    /// A CHECK that compares a changed column with one the change does not name is judged on each row the statement
-    /// would update, with that column read from the row: <c>hi &gt;= lo</c> with only <c>hi</c> set has no answer
-    /// from the request alone, and the rows differ. The columns the CHECKs read are all that is selected — the
-    /// matching rows are streamed, and the first one the change would break refuses the whole statement before
-    /// any row is touched. Nothing is read when no CHECK is split between the change and the rows.
+    /// Runs a bulk update whose change names only some of the columns a CHECK compares: <c>hi &gt;= lo</c> with only
+    /// <c>hi</c> set has no answer from the request alone, and the rows differ. The statement returns the columns the
+    /// CHECKs read of each row it wrote, and the first row that breaks one undoes the whole statement. Judging the
+    /// rows as written, under their locks, is what holds against another write to the other column.
     /// </summary>
-    private async Task RefuseRowsThatWouldBreakACheckAsync(
+    private async Task<int> UpdateHoldingChecksAsync(
         TableMetadata table,
+        List<ColumnMetadata> checks,
         IDictionary<string, object?> data,
-        string whereSql,
-        IDictionary<string, object?> whereParams,
+        string sql,
+        object values,
         string tableName,
         CancellationToken cancellationToken)
     {
-        var needed = Pipeline.Validators.CheckValidator.StoredColumnsNeeded(table, data);
-        if (needed.Count == 0)
-        {
-            return;
-        }
+        var read = Pipeline.Validators.CheckValidator.ColumnsRead(table, checks);
+        var returning = $"{sql} RETURNING {string.Join(", ", read.Select(c => c.PhysicalName))}";
 
-        var checks = Pipeline.Validators.CheckValidator.ChecksTouchedBy(table, data);
-        var sql = $"SELECT {string.Join(", ", needed.Select(c => c.PhysicalName))} FROM {table.PhysicalName} WHERE {whereSql}";
-
-        await using var lease = await _connections.LeaseAsync(cancellationToken);
-        await foreach (var row in lease.StreamAsync((db, tx) => db.QueryUnbufferedAsync<dynamic>(sql, new DynamicParameters(whereParams), tx), cancellationToken))
-        {
-            Dictionary<string, object?> stored = Infrastructure.RowMapper.MapToLogicalDictionary(row, table.Columns);
-            var violation = Pipeline.Validators.CheckValidator.Violations(table, checks, data, stored).FirstOrDefault();
-            if (violation is not null)
+        var (updated, broken) = await _units.RunAsync<(int Updated, string? Broken)>(
+            async () =>
             {
-                throw new ValidationException($"Write to table '{tableName}' failed: {violation.Message}");
-            }
-        }
+                var count = 0;
+                await using var lease = await _connections.LeaseAsync(cancellationToken);
+                await foreach (var row in lease.StreamAsync((db, tx) => db.QueryUnbufferedAsync<dynamic>(returning, values, tx), cancellationToken))
+                {
+                    Dictionary<string, object?> written = Infrastructure.RowMapper.MapToLogicalDictionary(row, table.Columns);
+                    if (Pipeline.Validators.CheckValidator.Violations(table, checks, data, written).FirstOrDefault() is { } violation)
+                    {
+                        return (count, violation.Message);
+                    }
+
+                    count++;
+                }
+
+                return (count, null);
+            },
+            result => result.Broken is null,
+            cancellationToken);
+
+        return broken is null ? updated : throw new ValidationException($"Write to table '{tableName}' failed: {broken}");
     }
 
     /// <summary>

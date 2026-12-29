@@ -1,6 +1,9 @@
 using MorphDB.Core.Models;
 using MorphDB.Core.Pipeline;
 using MorphDB.Core.Security;
+using MorphDB.Npgsql.Infrastructure;
+using MorphDB.Npgsql.Pipeline.Validators;
+using Npgsql;
 
 namespace MorphDB.Npgsql.Pipeline;
 
@@ -13,6 +16,7 @@ public sealed class WritePipeline : IWritePipeline
     private readonly IEnumerable<ITransformer> _transformers;
     private readonly ISecurityContextAccessor _securityContextAccessor;
     private readonly IWriteExecutor _writeExecutor;
+    private readonly PostgresUnitOfWorkFactory _units;
 
     // Statements sent in one round trip by a batch insert.
     private const int MaxQueuedStatements = 1000;
@@ -21,13 +25,15 @@ public sealed class WritePipeline : IWritePipeline
         IEnumerable<IValidator> validators,
         IEnumerable<ITransformer> transformers,
         ISecurityContextAccessor securityContextAccessor,
-        IWriteExecutor writeExecutor)
+        IWriteExecutor writeExecutor,
+        MorphConnectionFactory connections)
     {
         // Sort by Order for consistent execution
         _validators = validators.OrderBy(v => v.Order).ToList();
         _transformers = transformers.OrderBy(t => t.Order).ToList();
         _securityContextAccessor = securityContextAccessor;
         _writeExecutor = writeExecutor;
+        _units = new PostgresUnitOfWorkFactory(connections);
     }
 
     public async Task<WriteResult> InsertAsync(
@@ -48,9 +54,44 @@ public sealed class WritePipeline : IWritePipeline
         WriteOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        // Each row runs the whole pipeline in order, as a single insert would; only the statements are
-        // queued and sent together. A step that reads stored rows first sends the queue, so it sees
-        // every earlier row of the batch — the batch means exactly what the same inserts one by one do.
+        // Looking a unique value up before its row is written costs a statement and a round trip a row, and the unique
+        // index answers the same question. So a batch is written first without asking. Only when that is refused is it
+        // undone and run again row by row, which finds the row to name and says what is wrong with it.
+        var asked = options ?? WriteOptions.Default;
+        if (records.Count > 1 && asked.ValidateUnique && UniqueValidator.Applies(table))
+        {
+            try
+            {
+                var written = await _units.RunAsync(
+                    () => InsertRowsAsync(projectId, table, records, asked with { ValidateUnique = false }, cancellationToken),
+                    AllWritten,
+                    cancellationToken);
+                if (AllWritten(written))
+                    return written;
+            }
+            catch (Exception refused) when (refused is MorphDB.Core.Exceptions.MorphDbException or PostgresException { SqlState: ['2', '2' or '3', ..] })
+            {
+                // Told apart, and answered, by the run below.
+            }
+        }
+
+        return await InsertRowsAsync(projectId, table, records, asked, cancellationToken);
+    }
+
+    private static bool AllWritten(IReadOnlyList<WriteResult> results) => results.Count == 0 || results[^1].Success;
+
+    /// <summary>
+    /// Each row runs the whole pipeline in order, as a single insert would; only the statements are queued and sent
+    /// together. A step that reads stored rows first sends the queue, so it sees every earlier row of the batch — the
+    /// batch means exactly what the same inserts one by one do. The first row that fails ends it, as the last result.
+    /// </summary>
+    private async Task<IReadOnlyList<WriteResult>> InsertRowsAsync(
+        Guid projectId,
+        TableMetadata table,
+        IReadOnlyList<IDictionary<string, object?>> records,
+        WriteOptions options,
+        CancellationToken cancellationToken)
+    {
         var results = new List<WriteResult>(records.Count);
         var queued = new List<IWriteContext>(Math.Min(records.Count, MaxQueuedStatements));
 
@@ -196,8 +237,35 @@ public sealed class WritePipeline : IWritePipeline
         return results;
     }
 
-    private async Task<WriteResult> ExecutePipelineAsync(WriteContext context) =>
-        await PrepareAsync(context) ?? await _writeExecutor.ExecuteAsync(context);
+    private async Task<WriteResult> ExecutePipelineAsync(WriteContext context)
+    {
+        if (await PrepareAsync(context) is { } failed)
+            return failed;
+
+        var split = context.Options.ValidateCheck && context.OperationType is WriteOperationType.Update or WriteOperationType.Upsert
+            ? CheckValidator.SplitChecks(context.Table, context.Data)
+            : [];
+        if (split.Count == 0)
+            return await _writeExecutor.ExecuteAsync(context);
+
+        // Judged on the row the statement returned, and undone when it breaks one.
+        return await _units.RunAsync(
+            async () =>
+            {
+                var written = await _writeExecutor.ExecuteAsync(context);
+                if (!written.Success || written.Data is null)
+                    return written;
+
+                foreach (var violation in CheckValidator.Violations(context.Table, split, context.Data, written.Data))
+                {
+                    context.AddError(violation.Field, ValidationErrorCodes.CheckViolation, violation.Message, violation.Value);
+                }
+
+                return context.Errors.Count > 0 ? WriteResult.Failed(context.Errors.ToArray()) : written;
+            },
+            result => result.Success,
+            context.CancellationToken);
+    }
 
     /// <summary>
     /// Runs the transformers, then the validators. Returns the failure that ends the write, or null when

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Dapper;
 using MorphDB.Core.Models;
 using MorphDB.Core.Pipeline;
 using MorphDB.Npgsql.Infrastructure;
@@ -15,23 +14,9 @@ namespace MorphDB.Npgsql.Pipeline.Validators;
 /// </summary>
 public sealed partial class CheckValidator : IValidator
 {
-    private readonly MorphConnectionFactory? _connections;
-
-    /// <param name="connections">
-    /// Where a stored row is read from when a change names only some of the columns a CHECK compares. Without it
-    /// (a unit test of the evaluator) the CHECK is judged by the request alone.
-    /// </param>
-    public CheckValidator(MorphConnectionFactory? connections = null)
-    {
-        _connections = connections;
-    }
-
     public int Order => PipelineOrder.CheckValidator;
 
-    public bool ReadsStoredRows(IWriteContext context) =>
-        context.ExistingData is null && _connections is not null
-        && context.OperationType is WriteOperationType.Update or WriteOperationType.Upsert
-        && StoredColumnsNeeded(context.Table, context.Data).Count > 0;
+    public bool ReadsStoredRows(IWriteContext context) => false;
 
     public bool ShouldExecute(IWriteContext context)
     {
@@ -39,24 +24,21 @@ public sealed partial class CheckValidator : IValidator
             && context.OperationType is WriteOperationType.Insert or WriteOperationType.Update or WriteOperationType.Upsert;
     }
 
-    public async Task ExecuteAsync(IWriteContext context)
+    public Task ExecuteAsync(IWriteContext context)
     {
-        var isChange = context.OperationType is WriteOperationType.Update or WriteOperationType.Upsert;
+        // An insert is the whole row. A change is judged here only by the CHECKs it names every column of; one that
+        // compares a named column with a stored one is judged on the row the write leaves (SplitChecks), and one none
+        // of whose columns the change names is unchanged by it and is not asked again.
+        var checks = context.OperationType is WriteOperationType.Update or WriteOperationType.Upsert
+            ? ChecksTouchedBy(context.Table, context.Data).Where(c => !IsSplit(context.Table, c, context.Data)).ToList()
+            : CheckedColumns(context.Table).ToList();
 
-        // A change is judged on the row it leaves behind: what the request names over what the row stores. A CHECK
-        // that compares the changed column with one the request does not carry (hi >= lo, and only hi changes) is
-        // otherwise a comparison with nothing, and passes. A CHECK none of whose columns the request names is
-        // unchanged by it, and is not asked again — nor is the stored row read for it.
-        var checks = isChange ? ChecksTouchedBy(context.Table, context.Data) : CheckedColumns(context.Table).ToList();
-        if (checks.Count == 0)
-            return;
-
-        var stored = isChange ? context.ExistingData ?? await ReadStoredRowAsync(context) : null;
-
-        foreach (var violation in Violations(context.Table, checks, context.Data, stored))
+        foreach (var violation in Violations(context.Table, checks, context.Data, stored: null))
         {
             ((WriteContext)context).AddError(violation.Field, ValidationErrorCodes.CheckViolation, violation.Message, violation.Value);
         }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>A CHECK a change would leave broken: the column that carries it, what it says, and the value it stands on.</summary>
@@ -129,68 +111,22 @@ public sealed partial class CheckValidator : IValidator
         [.. CheckedColumns(table).Where(c => ReferencedFields(table, c).Any(change.ContainsKey))];
 
     /// <summary>
-    /// The columns, not named by <paramref name="change"/>, that the CHECKs <paramref name="change"/> touches read:
-    /// what has to be taken from the stored row to judge them. Empty when no CHECK is split between the change and the row.
+    /// The CHECKs that compare a column <paramref name="change"/> names with one it does not. The request cannot say
+    /// whether they hold, and a stored row read ahead of the write cannot either: another write may change the other
+    /// column in between, and each of the two then passes on the row the other is about to replace. They are judged on
+    /// the row as the statement returns it — the write holds the row's lock by then — before the write is committed.
     /// </summary>
-    internal static IReadOnlyList<ColumnMetadata> StoredColumnsNeeded(TableMetadata table, IDictionary<string, object?> change)
+    internal static List<ColumnMetadata> SplitChecks(TableMetadata table, IDictionary<string, object?> change) =>
+        [.. ChecksTouchedBy(table, change).Where(c => IsSplit(table, c, change))];
+
+    private static bool IsSplit(TableMetadata table, ColumnMetadata check, IDictionary<string, object?> change) =>
+        !ReferencedFields(table, check).All(change.ContainsKey);
+
+    /// <summary>The columns of <paramref name="table"/> that <paramref name="checks"/> read.</summary>
+    internal static IReadOnlyList<ColumnMetadata> ColumnsRead(TableMetadata table, IEnumerable<ColumnMetadata> checks)
     {
-        var logical = ChecksTouchedBy(table, change)
-            .SelectMany(c => ReferencedFields(table, c))
-            .Where(f => !change.ContainsKey(f))
-            .ToHashSet();
+        var logical = checks.SelectMany(c => ReferencedFields(table, c)).ToHashSet();
         return [.. table.Columns.Where(c => logical.Contains(c.LogicalName))];
-    }
-
-    /// <summary>
-    /// The row the change lands on, as the pipeline's own data shape, or null when it cannot be read (no connection,
-    /// no id or key, no such row — an insert-shaped upsert, or a row the caller's policy does not show), in which case
-    /// the CHECK is judged by the request alone, as an insert's is.
-    /// </summary>
-    private async Task<IDictionary<string, object?>?> ReadStoredRowAsync(IWriteContext context)
-    {
-        if (_connections is null || StoredColumnsNeeded(context.Table, context.Data).Count == 0)
-            return null;
-
-        var table = context.Table;
-        var parameters = new DynamicParameters();
-        string where;
-        if (context.OperationType == WriteOperationType.Update)
-        {
-            var pk = table.Columns.FirstOrDefault(c => c.IsPrimaryKey);
-            if (pk is null || !context.RecordId.HasValue)
-                return null;
-
-            parameters.Add("id", context.RecordId.Value);
-            where = $"{pk.PhysicalName} = @id" + (table.SoftDeleteEnabled ? " AND _deleted_at IS NULL" : string.Empty);
-        }
-        else
-        {
-            var keyNames = context.KeyColumns is { Count: > 0 } named
-                ? named
-                : [table.Columns.First(c => c.IsPrimaryKey).LogicalName];
-            var conditions = new List<string>();
-            for (var i = 0; i < keyNames.Count; i++)
-            {
-                var key = table.Columns.FirstOrDefault(c => c.LogicalName.Equals(keyNames[i], StringComparison.OrdinalIgnoreCase));
-                if (key is null || !context.Data.TryGetValue(key.LogicalName, out var keyValue) || keyValue is null)
-                    return null;
-
-                // A key that is not of its column's type names no stored row; the type check has its error.
-                if (!TypeMapper.TryToDbValue(keyValue, key.DataType, out var keyDbValue))
-                    return null;
-
-                parameters.Add($"k{i}", keyDbValue);
-                conditions.Add($"{key.PhysicalName} = @k{i}");
-            }
-
-            where = string.Join(" AND ", conditions);
-        }
-
-        await using var conn = await _connections.LeaseAsync(context.CancellationToken);
-        var row = await conn.RunAsync((db, tx) => db.QuerySingleOrDefaultAsync<dynamic>(
-            new CommandDefinition($"SELECT * FROM {table.PhysicalName} WHERE {where}", parameters, transaction: tx, cancellationToken: context.CancellationToken)));
-
-        return row is null ? null : RowMapper.MapToLogicalDictionary(row, table.Columns);
     }
 
     /// <summary>

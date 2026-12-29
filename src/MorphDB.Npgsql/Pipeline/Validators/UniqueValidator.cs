@@ -84,6 +84,9 @@ public sealed class UniqueValidator : IValidator
         }
     }
 
+    /// <summary>Whether a write to <paramref name="table"/> can have a unique value to look up.</summary>
+    internal static bool Applies(TableMetadata table) => UniqueColumns(table).Any();
+
     private static IEnumerable<ColumnMetadata> UniqueColumns(TableMetadata table) =>
         table.Columns.Where(c => c.IsUnique && c.EnforceUniqueOnWrite && c.IsActive && !c.IsPrimaryKey);
 

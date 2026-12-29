@@ -102,7 +102,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             new RequiredValidator(),
             new UniqueValidator(Connections),
             new ForeignKeyValidator(Connections, metadataRepository),
-            new CheckValidator(Connections)
+            new CheckValidator()
         ];
         ITransformer[] transformers =
         [
@@ -117,7 +117,7 @@ public sealed class PostgresFixture : IAsyncLifetime
             new RowStateApplier()
         ];
 
-        return new WritePipeline(validators, transformers, securityContextAccessor, executor);
+        return new WritePipeline(validators, transformers, securityContextAccessor, executor, Connections);
     }
 }
 
