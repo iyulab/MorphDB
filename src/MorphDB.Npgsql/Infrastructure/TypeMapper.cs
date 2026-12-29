@@ -208,11 +208,12 @@ public static class TypeMapper
 
             MorphDataType.Boolean => element.GetBoolean(),
 
-            MorphDataType.Date or MorphDataType.DateTime or MorphDataType.Time or
-            MorphDataType.CreatedTime or MorphDataType.ModifiedTime
-                => element.ValueKind == JsonValueKind.String
-                    ? DateTime.Parse(element.GetString()!, System.Globalization.CultureInfo.InvariantCulture)
-                    : element.GetDateTime(),
+            // An instant without an offset is UTC, as a filter and a CHECK read it (ColumnValues, CheckOperand).
+            MorphDataType.DateTime or MorphDataType.CreatedTime or MorphDataType.ModifiedTime => Utc(element),
+
+            // The day and the time of day are those written, or the UTC ones of a value that carries an offset. The kind is
+            // left off so that the value binds without a zone.
+            MorphDataType.Date or MorphDataType.Time => DateTime.SpecifyKind(Utc(element), DateTimeKind.Unspecified),
 
             MorphDataType.Uuid or MorphDataType.Relation or MorphDataType.CreatedBy or MorphDataType.ModifiedBy
                 => element.ValueKind == JsonValueKind.String ? Guid.Parse(element.GetString()!) : element.GetGuid(),
@@ -231,6 +232,11 @@ public static class TypeMapper
             }
         };
     }
+
+    private static DateTime Utc(JsonElement element) => DateTime.Parse(
+        element.GetString()!,
+        System.Globalization.CultureInfo.InvariantCulture,
+        System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal);
 
     /// <summary>
     /// The number as a decimal, when a decimal holds it as written. One it would have to round -- more

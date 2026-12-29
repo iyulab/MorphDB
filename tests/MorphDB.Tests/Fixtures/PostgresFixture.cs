@@ -45,9 +45,7 @@ public sealed class PostgresFixture : IAsyncLifetime
     {
         await _container.StartAsync();
 
-        var dataSourceBuilder = new NpgsqlDataSourceBuilder(ConnectionString);
-        dataSourceBuilder.EnableDynamicJson();
-        DataSource = dataSourceBuilder.Build();
+        DataSource = MorphDB.Npgsql.ServiceCollectionExtensions.CreateDataSource(ConnectionString);
         Connections = new MorphConnectionFactory(DataSource, new SecurityContextAccessor());
 
         // The production bootstrap is the only source of the global schema. This fixture used to

@@ -213,6 +213,14 @@ is declared with a lookup object beside its result type, not by naming a type �
 and formula columns, is then virtual. The error message of an unknown or refused type lists the
 accepted names, derived from the same table the server uses.
 
+### Time zone
+
+Everything is read and computed in UTC, whatever zone the service or the database server runs in. An
+instant written without an offset (`2026-12-29T03:00:00`) is UTC on every door — a write, an import, a default, a filter,
+a CHECK — and one written with an offset is the instant it names. A `date` or `time` column stores the day or the time of
+day as written; one written as an instant with an offset is stored as its UTC day or time. The date functions of a
+[formula](#formula-columns) take the day and the hour in UTC, and `TODAY` is the UTC day.
+
 ### Data Operations (DML)
 
 ```yaml

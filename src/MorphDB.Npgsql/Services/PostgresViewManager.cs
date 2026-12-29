@@ -344,12 +344,17 @@ public sealed class PostgresViewManager : IViewManager
         await MaterializedViewPolicyGuard.EnsureReadsNoTableWithPolicyAsync(
             connection, transaction: null, view.LogicalName, view.PhysicalName, "refreshed", cancellationToken);
 
+        // The database's own time, because what the view reads is stamped with it: with this process's, a change made
+        // within the difference of the two clocks after a refresh was not seen. Taken before the copy, so that a change
+        // made while it runs counts as later.
+        var refreshTime = new DateTimeOffset(await connection.ExecuteScalarAsync<DateTime>(
+            new CommandDefinition("SELECT clock_timestamp()", cancellationToken: cancellationToken)));
+
         // Refresh the materialized view
         var refreshSql = DdlBuilder.BuildRefreshMaterializedView(view.PhysicalName, concurrent: concurrent);
         await connection.ExecuteAsync(refreshSql);
 
         // Update refresh timestamp and clear stale status
-        var refreshTime = DateTimeOffset.UtcNow;
         await _viewRepository.UpdateLastRefreshAsync(viewId, refreshTime, cancellationToken);
         await _viewRepository.UpdateStaleStatusAsync(viewId, false, cancellationToken);
     }

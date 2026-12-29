@@ -37,6 +37,8 @@ public static class TestPostgres
             // disk is full can still run the tests.
             .WithEnvironment("PGDATA", "/pgdata/data")
             .WithTmpfsMount("/pgdata")
+            // Not UTC, so a value read in the server's zone instead of in UTC is found out wherever it is read.
+            .WithCommand("-c", "timezone=Asia/Seoul")
             .WithResourceMapping(
                 FilePath.Of(Path.Combine(AppContext.BaseDirectory, "init.sql")),
                 DirectoryPath.Of("/docker-entrypoint-initdb.d/"))

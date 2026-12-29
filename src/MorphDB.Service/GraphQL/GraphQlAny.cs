@@ -26,7 +26,9 @@ internal static class GraphQlAny
     };
 
     /// <summary>
-    /// Reads a row argument into the dictionary the write pipeline takes. A value that is not an
+    /// Reads a row argument into the dictionary the write pipeline takes, each value the JSON it was sent as: the column
+    /// decides what it means, as on the REST door. Reading a type from a string's shape here meant a time column took no
+    /// value at all, and a text column's code shaped like a date was stored as another text. A value that is not an
     /// object has no fields, and answering with an empty row lets the pipeline refuse it with a
     /// code the caller can branch on rather than throwing out of the resolver.
     /// </summary>
@@ -41,7 +43,7 @@ internal static class GraphQlAny
 
         foreach (var property in value.EnumerateObject())
         {
-            row[property.Name] = ToRuntimeValue(property.Value);
+            row[property.Name] = property.Value.ValueKind is JsonValueKind.Null ? null : property.Value.Clone();
         }
 
         return row;
@@ -65,29 +67,6 @@ internal static class GraphQlAny
         JsonValueKind.String => element.GetString(),
         JsonValueKind.Array => element.EnumerateArray().Select(ToFilterValue).ToArray(),
         _ => element.GetRawText(),
-    };
-
-    /// <summary>
-    /// Narrows a parsed JSON value to the CLR type the storage layer expects. Objects and arrays
-    /// stay JSON text: a jsonb column holds what the caller sent, and re-materialising it as nested
-    /// dictionaries would only have to be re-serialized on the way to the database.
-    /// </summary>
-    public static object? ToRuntimeValue(JsonElement element) => element.ValueKind switch
-    {
-        JsonValueKind.Null or JsonValueKind.Undefined => null,
-        JsonValueKind.True => true,
-        JsonValueKind.False => false,
-        JsonValueKind.Number when element.TryGetInt32(out var intVal) => intVal,
-        JsonValueKind.Number when element.TryGetInt64(out var longVal) => longVal,
-        JsonValueKind.Number when ExactNumber.TryRead(element, out var decVal) => decVal,
-        // A number no decimal holds as written stays the JSON it is: its column refuses it by name, or keeps it as sent.
-        JsonValueKind.Number => element.Clone(),
-        JsonValueKind.String when element.TryGetGuid(out var guidVal) => guidVal,
-        JsonValueKind.String when element.TryGetDateTimeOffset(out var dateVal) => dateVal,
-        JsonValueKind.String => element.GetString(),
-        JsonValueKind.Object => JsonSerializer.Serialize(element, RowOptions),
-        JsonValueKind.Array => JsonSerializer.Serialize(element, RowOptions),
-        _ => element.ToString()
     };
 
     /// <summary>

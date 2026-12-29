@@ -137,4 +137,28 @@ public class GraphQlWriteContractTests
         gqlReadBack!.Data.Keys.Should().BeEquivalentTo(restReadBack!.Data.Keys,
             "a row is the same row whichever door admitted it — same declared and system columns");
     }
+
+    /// <summary>The column decides what a value is, not the shape of its text.</summary>
+    [Fact]
+    public async Task A_value_is_stored_as_its_column_reads_it()
+    {
+        var table = await CreateTableAsync(
+            new CreateColumnApiRequest { Name = "code", Type = "text", Nullable = true },
+            new CreateColumnApiRequest { Name = "key", Type = "text", Nullable = true },
+            new CreateColumnApiRequest { Name = "clock", Type = "time", Nullable = true },
+            new CreateColumnApiRequest { Name = "payload", Type = "json", Nullable = true });
+
+        var written = await PostGraphQlAsync(CreateRecordMutation, new
+        {
+            table,
+            data = new { code = "2026-12-29", key = "3F2504E0-4F89-11D3-9A0C-0305E82C3301", clock = "03:00:00", payload = new { a = "x" } },
+        });
+        written.GetProperty("data").GetProperty("createRecord").GetProperty("success").GetBoolean().Should().BeTrue(written.ToString());
+
+        var row = JsonElement.Parse(await _client.GetStringAsync($"/api/data/{table}", TestContext.Current.CancellationToken)).GetProperty("data")[0].GetProperty("data");
+        row.GetProperty("code").GetString().Should().Be("2026-12-29");
+        row.GetProperty("key").GetString().Should().Be("3F2504E0-4F89-11D3-9A0C-0305E82C3301");
+        row.GetProperty("clock").GetString().Should().StartWith("03:00");
+        row.GetProperty("payload").GetProperty("a").GetString().Should().Be("x");
+    }
 }

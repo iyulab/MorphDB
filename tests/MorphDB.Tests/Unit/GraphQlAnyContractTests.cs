@@ -25,19 +25,26 @@ public class GraphQlAnyContractTests
     [Fact]
     public void A_number_narrows_to_the_smallest_integer_that_holds_it_then_to_decimal()
     {
-        GraphQlAny.ToRuntimeValue(Json("7")).Should().BeOfType<int>().And.Be(7);
-        GraphQlAny.ToRuntimeValue(Json("2147483648")).Should().BeOfType<long>().And.Be(2147483648L);
-        GraphQlAny.ToRuntimeValue(Json("1.5")).Should().BeOfType<decimal>().And.Be(1.5m);
+        GraphQlAny.ToFilterValue(Json("7")).Should().BeOfType<int>().And.Be(7);
+        GraphQlAny.ToFilterValue(Json("2147483648")).Should().BeOfType<long>().And.Be(2147483648L);
+        GraphQlAny.ToFilterValue(Json("1.5")).Should().BeOfType<decimal>().And.Be(1.5m);
     }
 
-    [Fact]
-    public void A_string_that_reads_as_a_guid_or_a_timestamp_becomes_one()
+    /// <summary>
+    /// A row's value crosses as the JSON it was sent as, for the column to read: a string shaped like an id or a date
+    /// stays that string, and an object or a list stays one.
+    /// </summary>
+    [Theory]
+    [InlineData("\"3f2504e0-4f89-11d3-9a0c-0305e82c3301\"")]
+    [InlineData("\"2026-07-01\"")]
+    [InlineData("\"03:00:00\"")]
+    [InlineData("1.50")]
+    [InlineData("{\"a\":1}")]
+    [InlineData("[1,2]")]
+    public void A_value_of_a_row_crosses_as_it_was_sent(string value)
     {
-        GraphQlAny.ToRuntimeValue(Json("\"3f2504e0-4f89-11d3-9a0c-0305e82c3301\""))
-            .Should().BeOfType<Guid>();
-        GraphQlAny.ToRuntimeValue(Json("\"2026-07-01T09:30:00Z\""))
-            .Should().BeOfType<DateTimeOffset>();
-        GraphQlAny.ToRuntimeValue(Json("\"plain\"")).Should().BeOfType<string>().And.Be("plain");
+        GraphQlAny.ToRow(Json($"{{\"field\":{value}}}"))["field"]
+            .Should().BeOfType<JsonElement>().Which.GetRawText().Should().Be(value);
     }
 
     /// <summary>
@@ -58,18 +65,9 @@ public class GraphQlAnyContractTests
     [Fact]
     public void Booleans_and_null_cross_as_themselves()
     {
-        GraphQlAny.ToRuntimeValue(Json("true")).Should().Be(true);
-        GraphQlAny.ToRuntimeValue(Json("false")).Should().Be(false);
-        GraphQlAny.ToRuntimeValue(Json("null")).Should().BeNull();
-    }
-
-    [Fact]
-    public void Objects_and_arrays_stay_json_text_rather_than_becoming_nested_structures()
-    {
-        // A jsonb column holds what the caller sent; re-materialising nested values here would only
-        // have to be serialised again on the way to the database.
-        GraphQlAny.ToRuntimeValue(Json("""{"a":1}""")).Should().BeOfType<string>().And.Be("""{"a":1}""");
-        GraphQlAny.ToRuntimeValue(Json("[1,2]")).Should().BeOfType<string>().And.Be("[1,2]");
+        GraphQlAny.ToFilterValue(Json("true")).Should().Be(true);
+        GraphQlAny.ToFilterValue(Json("false")).Should().Be(false);
+        GraphQlAny.ToFilterValue(Json("null")).Should().BeNull();
     }
 
     [Fact]
@@ -78,8 +76,9 @@ public class GraphQlAnyContractTests
         var row = GraphQlAny.ToRow(Json("""{"Lot":"L-1","qty":2}"""));
 
         row.Should().HaveCount(2);
-        row["lot"].Should().Be("L-1", "a caller's own logical names are matched as they mean them");
-        row["QTY"].Should().Be(2);
+        row["lot"].Should().BeOfType<JsonElement>().Which.GetString().Should().Be("L-1", "a caller's own logical names are matched as they mean them");
+        row["QTY"].Should().BeOfType<JsonElement>().Which.GetInt32().Should().Be(2);
+        GraphQlAny.ToRow(Json("""{"qty":null}"""))["qty"].Should().BeNull();
     }
 
     [Fact]

@@ -309,7 +309,11 @@ public sealed class PostgresDataService : IMorphDataService
         var system = new List<(string ColumnName, string ParameterName)>();
 
         if (table.TimestampsEnabled && Find(SystemColumns.UpdatedAt) is { } updatedAt)
-            system.Add((updatedAt.PhysicalName, "now()"));
+        {
+            // The clock every other write takes the time from: with the database's, a row changed twice could go back in time.
+            system.Add((updatedAt.PhysicalName, "@__updatedAt"));
+            values["__updatedAt"] = DateTimeOffset.UtcNow;
+        }
 
         if (table.VersioningEnabled && Find(SystemColumns.Version) is { } version)
             system.Add((version.PhysicalName, $"{version.PhysicalName} + 1"));
@@ -346,7 +350,8 @@ public sealed class PostgresDataService : IMorphDataService
             // id has (SoftDeleteApplier). Rows already marked are not marked again, so the count is
             // of rows this request deleted. _deleted_by is set as the single delete sets it: with
             // audit fields on and a known caller.
-            var set = $"{SystemColumns.DeletedAt} = now()";
+            var set = $"{SystemColumns.DeletedAt} = @__deletedAt";
+            parameters.Add("__deletedAt", DateTimeOffset.UtcNow);
             var actor = _securityContext?.ContextOrNull?.UserId;
             var deletedBy = table.Columns.FirstOrDefault(c => c.LogicalName == SystemColumns.DeletedBy);
             if (table.AuditFieldsEnabled && actor is not null && deletedBy is not null)

@@ -94,9 +94,7 @@ public sealed class ApiTestFixture : IAsyncLifetime
                     // We must replace all singletons that directly or indirectly depend on NpgsqlDataSource.
 
                     // Step 1: Create new NpgsqlDataSource with test connection string
-                    var testDataSourceBuilder = new NpgsqlDataSourceBuilder(_postgresFixture.ConnectionString);
-                    testDataSourceBuilder.EnableDynamicJson();
-                    var testDataSource = testDataSourceBuilder.Build();
+                    var testDataSource = MorphDB.Npgsql.ServiceCollectionExtensions.CreateDataSource(_postgresFixture.ConnectionString);
 
                     // Step 2: Remove and re-register NpgsqlDataSource
                     services.RemoveAll<NpgsqlDataSource>();

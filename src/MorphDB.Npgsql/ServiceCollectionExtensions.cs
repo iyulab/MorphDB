@@ -28,6 +28,20 @@ namespace MorphDB.Npgsql;
 public static partial class ServiceCollectionExtensions
 {
     /// <summary>
+    /// The data source every connection comes from. An instant written without an offset, and the day or the hour a
+    /// formula takes from an instant, are read in the session's time zone. A session takes that from the server or the
+    /// role unless told, so the same request meant another instant on another server, and not the one a filter reads it
+    /// as. It is always UTC.
+    /// </summary>
+    internal static NpgsqlDataSource CreateDataSource(string connectionString)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(connectionString) { Timezone = "UTC" };
+        var builder = new NpgsqlDataSourceBuilder(settings.ConnectionString);
+        builder.EnableDynamicJson();
+        return builder.Build();
+    }
+
+    /// <summary>
     /// Adds MorphDB PostgreSQL services to the service collection.
     /// </summary>
     public static IServiceCollection AddMorphDbNpgsql(
@@ -51,13 +65,11 @@ public static partial class ServiceCollectionExtensions
             Timeout = (int)options.ConnectionPoolOptions.ConnectionTimeout.TotalSeconds,
             CommandTimeout = (int)options.ConnectionPoolOptions.CommandTimeout.TotalSeconds,
             Pooling = options.ConnectionPoolOptions.Enabled,
-            MaxAutoPrepare = options.ConnectionPoolOptions.MaxAutoPrepare,
+            MaxAutoPrepare = options.ConnectionPoolOptions.MaxAutoPrepare
         };
 
         // Register NpgsqlDataSource with optimized settings
-        var dataSourceBuilder = new NpgsqlDataSourceBuilder(connStringBuilder.ConnectionString);
-        dataSourceBuilder.EnableDynamicJson();
-        var dataSource = dataSourceBuilder.Build();
+        var dataSource = CreateDataSource(connStringBuilder.ConnectionString);
 
         services.AddSingleton(dataSource);
 

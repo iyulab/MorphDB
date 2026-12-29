@@ -69,8 +69,11 @@ public sealed class DefaultValueApplier : ITransformer
             MorphDataType.Decimal => ExactNumber.TryParse(defaultValue, out var d) ? d : null,
             MorphDataType.Boolean => bool.TryParse(defaultValue, out var b) ? b : null,
             MorphDataType.Uuid => Guid.TryParse(defaultValue, out var g) ? g : null,
-            MorphDataType.Date or MorphDataType.DateTime =>
-                DateTimeOffset.TryParse(defaultValue, out var dt) ? dt : null,
+            // Without an offset an instant is UTC, and a day is the day it names, wherever this process runs.
+            MorphDataType.DateTime =>
+                DateTimeOffset.TryParse(defaultValue, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at.ToUniversalTime() : null,
+            MorphDataType.Date or MorphDataType.Time =>
+                DateTimeOffset.TryParse(defaultValue, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var day) ? DateTime.SpecifyKind(day.UtcDateTime, DateTimeKind.Unspecified) : null,
             _ => defaultValue
         };
     }
