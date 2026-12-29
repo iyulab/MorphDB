@@ -547,6 +547,21 @@ are the view's own and always apply; `joins`, `orderBy`, `limit`, `distinct`, `m
 group) selects every column of its base table by the name the table's own reads use, with `_id`, `_created_at` and
 `_updated_at` — never the table's physical names; columns of a joined table are named explicitly.
 
+A join may be given an `alias`, and its columns are then written after the alias — `buyer.name` — in a condition, a `source`,
+an `expression`, a filter, a grouping or an order (*Since 0.46.1* — until then an alias was taken and could not be used). It is what joins one
+table twice, or a table to itself:
+
+```json
+"joins": [
+  { "table": "customer", "alias": "buyer", "condition": "orders.buyer_id = buyer._id" },
+  { "table": "customer", "alias": "payer", "condition": "orders.payer_id = payer._id" }
+]
+```
+
+Two tables of a view under one name are refused with `400`: give each join of the same table an alias, other than the name of
+another table the view reads. A column written after the name of a table joined twice under aliases is refused too, for it does
+not say which. An alias belongs to the view and stays through a rename of the table.
+
 A view reads a column through a rename, under the alias it had. The rename also rewrites the view's
 declaration wherever it names the column, so the view can be changed afterwards (a release before 0.42.0 refuses every later
 change of it with `400 INVALID_EXPRESSION`). A rename is refused with `400 COLUMN_USED_BY_VIEW` when a view that names the
@@ -556,7 +571,7 @@ its type, is refused with the same code, naming the view: change or delete the v
 
 A view follows a rename of a table it reads in the same way (a release before 0.43.0 answers every later change of
 it with `404 TABLE_NOT_FOUND`). The rename is refused with `400 TABLE_USED_BY_VIEW` when the view writes the table's name before a
-column and the new name contains a dot, or when the view already writes the new name before a column for something else —
+column and the new name contains a dot, or when the view already uses the new name for something else —
 the alias of another table it joins. Deleting a table a view reads is refused with `400 TABLE_HAS_DEPENDENTS`.
 
 `GET /api/views/{name}/data` takes `select`, `orderBy`, `skip` and `take`, and the conditions of a row list: repeat

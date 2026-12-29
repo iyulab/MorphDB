@@ -107,15 +107,16 @@ internal static class TableReferences
         var rewritten = new List<(Guid ViewId, ViewDefinition Definition)>();
         foreach (var (viewId, name, definition) in await ViewColumnReferences.ReadDefinitionsAsync(connection, transaction, table, cancellationToken))
         {
-            if (Qualifies(definition, to, columns))
+            var names = ViewNames.Of(definition);
+            if (Taken(definition, names, table.LogicalName, to, columns))
             {
                 throw new SchemaException(
                     "TABLE_USED_BY_VIEW",
-                    $"Table '{table.LogicalName}' cannot be renamed to '{to}': view '{name}' reads it and already writes '{to}' before a "
-                    + "column for something else. Change the view first, or choose another name.");
+                    $"Table '{table.LogicalName}' cannot be renamed to '{to}': view '{name}' reads it and already uses '{to}' for "
+                    + "something else. Change the view first, or choose another name.");
             }
 
-            if (to.Contains('.', StringComparison.Ordinal) && Qualifies(definition, table.LogicalName, columns))
+            if (to.Contains('.', StringComparison.Ordinal) && !names.IsAlias(table.LogicalName) && Qualifies(definition, table.LogicalName, columns))
             {
                 throw new SchemaException(
                     "TABLE_USED_BY_VIEW",
@@ -131,20 +132,31 @@ internal static class TableReferences
 
     /// <summary>
     /// <paramref name="definition"/> with the table <paramref name="from"/> named as <paramref name="to"/>: as its base, as a
-    /// joined table, and before a column. A dotted name in an expression is the table's only when it names one of its
+    /// joined table, and before a column. Where a join's alias is the same word, it is the alias that stands before a column,
+    /// and it stays. A dotted name in an expression is the table's only when it names one of its
     /// <paramref name="columns"/>, as <see cref="ViewQueryBuilder"/> reads it — it may be a function in a schema otherwise.
     /// </summary>
     internal static ViewDefinition Rename(ViewDefinition definition, string from, string to, IReadOnlySet<string> columns)
     {
+        var written = !ViewNames.Of(definition).IsAlias(from);
         string Table(string name) => name == from ? to : name;
-        string Name(string reference) => Split(reference) is var (table, column) && table == from ? $"{to}.{column}" : reference;
+        string Name(string reference) => written && Split(reference) is var (table, column) && table == from ? $"{to}.{column}" : reference;
         string Expression(string text) => SqlIdentifierRewriter.Rewrite(text, token =>
-            Split(token) is var (table, column) && table == from && columns.Contains(column)
+            written && Split(token) is var (table, column) && table == from && columns.Contains(column)
                 ? $"{SqlIdentifierRewriter.Written(to)}.{SqlIdentifierRewriter.Written(column)}"
                 : null);
 
         return ViewColumnReferences.Rewrite(definition, Table, Name, Expression);
     }
+
+    /// <summary>
+    /// Whether <paramref name="to"/> stands for something else in <paramref name="definition"/>: the alias of another table,
+    /// the alias of this one where the view also reads it by its name, or what is written before a column.
+    /// </summary>
+    private static bool Taken(ViewDefinition definition, ViewNames names, string table, string to, IReadOnlySet<string> columns) =>
+        names.IsAlias(to)
+            ? names.Tables[to] != table || names.ReadsByItsName(table)
+            : Qualifies(definition, to, columns);
 
     /// <summary>Whether <paramref name="definition"/> writes <paramref name="table"/> before a column.</summary>
     internal static bool Qualifies(ViewDefinition definition, string table, IReadOnlySet<string> columns) =>

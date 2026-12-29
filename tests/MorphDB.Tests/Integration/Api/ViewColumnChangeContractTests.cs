@@ -126,6 +126,105 @@ public class ViewColumnChangeContractTests
         (await ReadAsync(view)).Should().Equal("k:1:7:8");
     }
 
+    /// <summary>A table joined twice is told apart by its aliases, wherever a view names a column, and through a rename.</summary>
+    [Fact]
+    public async Task A_view_reads_one_table_twice_under_two_aliases_and_follows_its_renames()
+    {
+        var orders = await CreateTableAsync();
+        var people = await CreateTableAsync();
+        await InsertAsync(orders, "buyer", 1);
+        await InsertAsync(people, "buyer", 10);
+        await InsertAsync(people, "payer", 11);
+        ViewJoinApiSpec Join(string alias, string condition) => new() { Table = people, Alias = alias, JoinType = "inner", Condition = condition };
+        var view = await CreateViewAsync(new CreateViewApiRequest
+        {
+            Name = Name("vw"),
+            BaseTable = orders,
+            Joins = [Join("buyer", "buyer.note = note"), Join("to pay", $"\"to pay\".price = buyer.price + {orders}.price")],
+            Columns =
+            [
+                new ViewColumnApiSpec { Source = "buyer.note", Alias = "note" },
+                new ViewColumnApiSpec { Source = "buyer.price", Alias = "price" },
+                new ViewColumnApiSpec { Source = "to pay.note", Alias = "qualified" },
+                new ViewColumnApiSpec { Expression = "buyer.price * 100 + \"to pay\".price", Alias = "twice", DataType = "integer" },
+            ],
+            Filters = [new ViewFilterApiSpec { Field = "to pay.price", Operator = "gt", Value = 10 }],
+            OrderBy = [new ViewOrderApiSpec { Column = "to pay.price" }],
+        });
+        string[] read = ["buyer:10:payer:1011"];
+        (await ReadAsync(view)).Should().Equal(read);
+        (await ColumnsAsync(view)).Should().Contain("price:Integer:", "the type is that of the column the alias leads to");
+
+        (await PatchColumnAsync(people, "price", name: "unit price")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await PatchColumnAsync(people, "note", name: "label")).StatusCode.Should().Be(HttpStatusCode.OK);
+        await PatchViewAsync(view, new { limit = 10 });
+        (await ReadAsync(view)).Should().Equal(read);
+
+        // The table takes another name; the aliases are the view's own and stay.
+        (await RenameTableAsync(people, "buyer")).Should().Be(HttpStatusCode.OK, "one of its own aliases is the new name");
+        await PatchViewAsync(view, new { limit = 11 });
+        (await ReadAsync(view)).Should().Equal(read);
+        (await RenameTableAsync("buyer", people)).Should().Be(HttpStatusCode.OK);
+        (await RenameTableAsync(orders, "to pay")).Should().Be(HttpStatusCode.BadRequest, "the view already calls another table that");
+        await PatchViewAsync(view, new { limit = 12 });
+        (await ReadAsync(view)).Should().Equal(read);
+    }
+
+    [Fact]
+    public async Task A_view_joins_its_own_base_table_under_an_alias()
+    {
+        var people = await CreateTableAsync();
+        await InsertAsync(people, "boss", 1);
+        await InsertAsync(people, "clerk", 2);
+        var view = await CreateViewAsync(new CreateViewApiRequest
+        {
+            Name = Name("vw"),
+            BaseTable = people,
+            Joins = [new ViewJoinApiSpec { Table = people, Alias = "above", JoinType = "inner", Condition = $"above.price = {people}.price - 1" }],
+            Columns =
+            [
+                new ViewColumnApiSpec { Source = "note", Alias = "note" },
+                new ViewColumnApiSpec { Source = $"{people}.price", Alias = "price" },
+                new ViewColumnApiSpec { Source = "above.note", Alias = "qualified" },
+                new ViewColumnApiSpec { Expression = $"above.price * 10 + {people}.price", Alias = "twice", DataType = "integer" },
+            ],
+        });
+
+        (await ReadAsync(view)).Should().Equal("clerk:2:boss:12");
+        (await PatchColumnAsync(people, "price", name: "rank")).StatusCode.Should().Be(HttpStatusCode.OK);
+        await PatchViewAsync(view, new { limit = 10 });
+        (await ReadAsync(view)).Should().Equal("clerk:2:boss:12");
+    }
+
+    [Theory]
+    [InlineData(null, null, "'{people}'")]
+    [InlineData("a", "a", "'a'")]
+    [InlineData("a", "{orders}", "'{orders}'")]
+    [InlineData("base_table", "b", "'base_table'")]
+    [InlineData("a", "b", "more than once")]        // the columns below are written after the table's name
+    public async Task Two_tables_under_one_name_are_refused_and_the_refusal_says_which(string? first, string? second, string said)
+    {
+        var orders = await CreateTableAsync();
+        var people = await CreateTableAsync();
+        string? Fill(string? text) => text?.Replace("{orders}", orders, StringComparison.Ordinal).Replace("{people}", people, StringComparison.Ordinal);
+        var response = await _client.PostAsJsonAsync("/api/views", new CreateViewApiRequest
+        {
+            Name = Name("vw"),
+            BaseTable = orders,
+            Joins =
+            [
+                new ViewJoinApiSpec { Table = people, Alias = Fill(first), Condition = $"{people}.price = {orders}.price" },
+                new ViewJoinApiSpec { Table = people, Alias = Fill(second), Condition = $"{people}.price = {orders}.price" },
+            ],
+            Columns = [new ViewColumnApiSpec { Expression = $"{people}.price", Alias = "price", DataType = "integer" }],
+        }, Ct);
+
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, text);
+        JsonElement.Parse(text).GetProperty("message").GetString().Should().Contain("joins").And.Contain(Fill(said)!);
+        PhysicalNameGuard.FindPhysicalNames(text).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task A_name_a_view_cannot_take_for_the_column_is_refused()
     {
@@ -252,6 +351,12 @@ public class ViewColumnChangeContractTests
             $"/api/schema/tables/{table}/columns/{Uri.EscapeDataString(column)}",
             new UpdateColumnApiRequest { Name = name, Type = type, Version = current.GetProperty("version").GetInt32() },
             Ct);
+    }
+
+    private async Task<HttpStatusCode> RenameTableAsync(string table, string name)
+    {
+        var current = await _client.GetFromJsonAsync<JsonElement>($"/api/schema/tables/{table}", Ct);
+        return (await _client.PatchAsJsonAsync($"/api/schema/tables/{table}", new { name, version = current.GetProperty("version").GetInt32() }, Ct)).StatusCode;
     }
 
     private Task<HttpResponseMessage> DeleteColumnAsync(string table, string column) =>

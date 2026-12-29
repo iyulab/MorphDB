@@ -74,11 +74,15 @@ public sealed class ViewQueryBuilder
     /// </summary>
     private async Task<ViewDefinition> WithColumnTypesAsync(ViewDefinition definition, CancellationToken cancellationToken)
     {
+        var baseTable = await GetTableMetadataAsync(definition.BaseTable, cancellationToken)
+            ?? throw new MorphDB.Core.Exceptions.TableNotFoundException(definition.BaseTable);
+        var tables = await ReadTablesAsync(definition, baseTable, cancellationToken);
+
         var columns = new List<ViewColumnSpec>(definition.Columns.Count);
         foreach (var column in definition.Columns)
         {
             var type = column is { DataType: null, Aggregation: null, Source: { Length: > 0 } source } && string.IsNullOrEmpty(column.Expression)
-                ? await SourceTypeAsync(definition.BaseTable, source, cancellationToken)
+                ? SourceType(source, baseTable, tables)
                 : null;
             columns.Add(type is null
                 ? column
@@ -98,12 +102,11 @@ public sealed class ViewQueryBuilder
         };
     }
 
-    private async Task<MorphDataType?> SourceTypeAsync(string baseTable, string source, CancellationToken cancellationToken)
+    private static MorphDataType? SourceType(string source, TableMetadata baseTable, ViewTables tables)
     {
         var parts = source.Split('.', 2);
-        var tableName = parts.Length == 2 ? parts[0] : baseTable;
-        var columnName = parts.Length == 2 ? parts[1] : source;
-        var table = await GetTableMetadataAsync(tableName, cancellationToken);
+        var columnName = parts[^1];
+        var table = parts.Length == 1 ? baseTable : tables.ByName.TryGetValue(parts[0], out var named) ? named.Table : null;
         if (table?.Columns.FirstOrDefault(c => c.LogicalName == columnName) is { } column)
         {
             return column.DataType;
@@ -140,26 +143,7 @@ public sealed class ViewQueryBuilder
             throw new MorphDB.Core.Exceptions.TableNotFoundException(definition.BaseTable);
         }
 
-        // Maps each join's *logical* table name to the SQL qualifier it is actually reachable
-        // under in this statement's FROM/JOIN clauses -- "base_table" for the base table, the
-        // declared alias for an aliased join, or the join table's physical name when unaliased
-        // (matching exactly what the FROM/JOIN loop below emits). Built up front so a condition's
-        // "orders.customer_id" resolves to the same table the query can actually see, rather than
-        // a logical name no FROM/JOIN clause ever introduces.
-        var tableQualifiers = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            [definition.BaseTable] = "base_table"
-        };
-        foreach (var join in definition.Joins)
-        {
-            var joinTable = await GetTableMetadataAsync(join.Table, cancellationToken);
-            if (joinTable != null)
-            {
-                tableQualifiers[join.Table] = !string.IsNullOrEmpty(join.Alias)
-                    ? DdlBuilder.QuoteIdentifier(join.Alias)
-                    : DdlBuilder.QuoteIdentifier(joinTable.PhysicalName);
-            }
-        }
+        var tables = await ReadTablesAsync(definition, baseTable, cancellationToken);
 
         // Build SELECT clause
         sb.Append("SELECT ");
@@ -177,7 +161,7 @@ public sealed class ViewQueryBuilder
             var columnExpressions = new List<string>();
             foreach (var col in definition.Columns)
             {
-                columnExpressions.Add(await BuildColumnExpressionAsync(col, baseTable, tableQualifiers, cancellationToken));
+                columnExpressions.Add(BuildColumnExpression(col, baseTable, tables));
             }
             sb.Append(string.Join(", ", columnExpressions));
         }
@@ -185,16 +169,12 @@ public sealed class ViewQueryBuilder
         // Build FROM clause
         sb.Append("\nFROM ");
         sb.Append(DdlBuilder.QuoteIdentifier(baseTable.PhysicalName));
-        sb.Append(" AS base_table");
+        sb.Append(" AS ").Append(ViewNames.BaseQualifier);
 
         // Build JOIN clauses
         foreach (var join in definition.Joins)
         {
-            var joinTable = await GetTableMetadataAsync(join.Table, cancellationToken);
-            if (joinTable == null)
-            {
-                throw new MorphDB.Core.Exceptions.TableNotFoundException(join.Table);
-            }
+            var (qualifier, joinTable) = tables.ByName[ViewNames.Of(join)];
 
             sb.Append('\n');
             sb.Append(MapJoinType(join.JoinType));
@@ -206,13 +186,13 @@ public sealed class ViewQueryBuilder
                 sb.Append(DdlBuilder.QuoteIdentifier(join.Alias));
             }
             sb.Append(" ON ");
-            sb.Append(await TranslateConditionAsync(join.Condition, baseTable, tableQualifiers, cancellationToken));
+            sb.Append(TranslateIdentifiers(join.Condition, baseTable, tables));
             if (joinTable.SoftDeleteEnabled)
             {
                 // In the ON clause, not the WHERE: a marked row is not joined, and an outer join keeps
                 // the base row with nulls on that side, as it would for a row that is not there.
                 sb.Append(" AND ");
-                sb.Append(tableQualifiers[join.Table]);
+                sb.Append(qualifier);
                 sb.Append('.');
                 sb.Append(SystemColumns.DeletedAt);
                 sb.Append(" IS NULL");
@@ -233,7 +213,7 @@ public sealed class ViewQueryBuilder
                 {
                     declared.Append(filter.LogicalOp == LogicalOperator.And ? " AND " : " OR ");
                 }
-                declared.Append(await BuildFilterConditionAsync(filter, baseTable, tableQualifiers, cancellationToken));
+                declared.Append(BuildFilterCondition(filter, baseTable, tables));
             }
             whereParts.Add($"({declared})");
         }
@@ -255,7 +235,7 @@ public sealed class ViewQueryBuilder
             var groupByColumns = new List<string>();
             foreach (var col in definition.GroupBy)
             {
-                var physicalName = await TranslateColumnNameAsync(col, baseTable, tableQualifiers, cancellationToken);
+                var physicalName = TranslateColumnName(col, baseTable, tables);
                 groupByColumns.Add(physicalName);
             }
             sb.Append(string.Join(", ", groupByColumns));
@@ -268,7 +248,7 @@ public sealed class ViewQueryBuilder
             var orderClauses = new List<string>();
             foreach (var order in definition.OrderBy)
             {
-                var physicalName = await TranslateColumnNameAsync(order.Column, baseTable, tableQualifiers, cancellationToken);
+                var physicalName = TranslateColumnName(order.Column, baseTable, tables);
                 var direction = order.Descending ? " DESC" : " ASC";
                 var nulls = order.NullOrdering == NullOrdering.First ? " NULLS FIRST" : " NULLS LAST";
                 orderClauses.Add($"{physicalName}{direction}{nulls}");
@@ -285,11 +265,10 @@ public sealed class ViewQueryBuilder
         return sb.ToString();
     }
 
-    private async Task<string> BuildColumnExpressionAsync(
+    private static string BuildColumnExpression(
         ViewColumnSpec col,
         TableMetadata baseTable,
-        IReadOnlyDictionary<string, string> tableQualifiers,
-        CancellationToken cancellationToken)
+        ViewTables tables)
     {
         var sb = new StringBuilder();
 
@@ -301,12 +280,12 @@ public sealed class ViewQueryBuilder
 
         if (!string.IsNullOrEmpty(col.Source))
         {
-            var physicalName = await TranslateColumnNameAsync(col.Source, baseTable, tableQualifiers, cancellationToken);
+            var physicalName = TranslateColumnName(col.Source, baseTable, tables);
             sb.Append(physicalName);
         }
         else if (!string.IsNullOrEmpty(col.Expression))
         {
-            sb.Append(await TranslateExpressionAsync(col.Expression, baseTable, tableQualifiers, cancellationToken));
+            sb.Append(TranslateIdentifiers(col.Expression, baseTable, tables));
         }
         else
         {
@@ -324,13 +303,12 @@ public sealed class ViewQueryBuilder
         return sb.ToString();
     }
 
-    private async Task<string> BuildFilterConditionAsync(
+    private static string BuildFilterCondition(
         ViewFilterSpec filter,
         TableMetadata baseTable,
-        IReadOnlyDictionary<string, string> tableQualifiers,
-        CancellationToken cancellationToken)
+        ViewTables tables)
     {
-        var fieldPhysical = await TranslateColumnNameAsync(filter.Field, baseTable, tableQualifiers, cancellationToken);
+        var fieldPhysical = TranslateColumnName(filter.Field, baseTable, tables);
         var valueExpr = FormatFilterValue(filter.Value, filter.Operator);
 
         // contains/startswith/endswith match the value literally and ignore case, as they do on the
@@ -405,31 +383,24 @@ public sealed class ViewQueryBuilder
         };
     }
 
-    private async Task<string> TranslateColumnNameAsync(
+    private static string TranslateColumnName(
         string logicalName,
         TableMetadata baseTable,
-        IReadOnlyDictionary<string, string> tableQualifiers,
-        CancellationToken cancellationToken)
+        ViewTables tables)
     {
         // Check for table prefix (e.g., "orders.customer_id")
         var parts = logicalName.Split('.', 2);
         if (parts.Length == 2)
         {
-            var tableName = parts[0];
-            var columnName = parts[1];
-            var qualifier = tableQualifiers.TryGetValue(tableName, out var mapped)
-                ? mapped
-                : DdlBuilder.QuoteIdentifier(tableName);
-            var table = await GetTableMetadataAsync(tableName, cancellationToken);
-            if (table != null)
+            tables.Names.ValidateReference(logicalName);
+            if (!tables.ByName.TryGetValue(parts[0], out var named))
             {
-                var column = table.Columns.FirstOrDefault(c => c.LogicalName == columnName);
-                if (column != null)
-                {
-                    return $"{qualifier}.{DdlBuilder.QuoteIdentifier(column.PhysicalName)}";
-                }
+                // No table of this view: PostgreSQL refuses it, and the refusal says what a name may be.
+                return $"{DdlBuilder.QuoteIdentifier(parts[0])}.{DdlBuilder.QuoteIdentifier(parts[1])}";
             }
-            return $"{qualifier}.{DdlBuilder.QuoteIdentifier(columnName)}";
+
+            var column = named.Table.Columns.FirstOrDefault(c => c.LogicalName == parts[1]);
+            return $"{named.Qualifier}.{DdlBuilder.QuoteIdentifier(column?.PhysicalName ?? parts[1])}";
         }
 
         // Look in base table
@@ -474,78 +445,74 @@ public sealed class ViewQueryBuilder
         }
     }
 
-    private Task<string> TranslateConditionAsync(
-        string condition,
-        TableMetadata baseTable,
-        IReadOnlyDictionary<string, string> tableQualifiers,
-        CancellationToken cancellationToken) =>
-        TranslateIdentifiersAsync(condition, baseTable, tableQualifiers, cancellationToken);
-
-    private Task<string> TranslateExpressionAsync(
-        string expression,
-        TableMetadata baseTable,
-        IReadOnlyDictionary<string, string> tableQualifiers,
-        CancellationToken cancellationToken) =>
-        TranslateIdentifiersAsync(expression, baseTable, tableQualifiers, cancellationToken);
-
     /// <summary>
     /// Translates logical column references embedded in a free-form condition or expression
     /// string (e.g. "orders.customer_id = customers._id", "price * quantity") to their physical
     /// equivalents through <see cref="SqlIdentifierRewriter"/> — the rule row-level security
-    /// predicates follow too. Unlike <see cref="TranslateColumnNameAsync"/> -- which is only ever
+    /// predicates follow too. Unlike <see cref="TranslateColumnName"/> -- which is only ever
     /// called with text already known to be a column reference (Source/GroupBy/OrderBy) and so can
     /// safely quote-and-assume on a miss -- a token here that fails to resolve is left as-is, since
     /// it may well be a keyword or function name rather than an unknown column.
     /// </summary>
-    private async Task<string> TranslateIdentifiersAsync(
-        string text,
-        TableMetadata baseTable,
-        IReadOnlyDictionary<string, string> tableQualifiers,
-        CancellationToken cancellationToken)
-    {
-        // Resolve every table a dotted reference names first, so the rewrite itself is synchronous.
-        var tables = new Dictionary<string, TableMetadata?>(StringComparer.Ordinal);
-        foreach (var identifier in SqlIdentifierRewriter.Identifiers(text))
-        {
-            var dot = identifier.IndexOf('.', StringComparison.Ordinal);
-            if (dot > 0 && !tables.ContainsKey(identifier[..dot]))
-            {
-                tables[identifier[..dot]] = await GetTableMetadataAsync(identifier[..dot], cancellationToken);
-            }
-        }
+    private static string TranslateIdentifiers(string text, TableMetadata baseTable, ViewTables tables) =>
+        SqlIdentifierRewriter.Rewrite(text, token => TranslateColumnReference(token, baseTable, tables));
 
-        return SqlIdentifierRewriter.Rewrite(text, token => TranslateColumnReference(token, baseTable, tables, tableQualifiers));
-    }
-
-    private static string? TranslateColumnReference(
-        string token,
-        TableMetadata baseTable,
-        IReadOnlyDictionary<string, TableMetadata?> tables,
-        IReadOnlyDictionary<string, string> tableQualifiers)
+    private static string? TranslateColumnReference(string token, TableMetadata baseTable, ViewTables tables)
     {
         var parts = token.Split('.', 2);
         if (parts.Length == 2)
         {
-            var column = tables.GetValueOrDefault(parts[0])?.Columns.FirstOrDefault(c => c.LogicalName == parts[1]);
-            if (column == null)
+            tables.Names.ValidateReference(token);
+            if (!tables.ByName.TryGetValue(parts[0], out var named))
             {
                 return null;
             }
 
-            var qualifier = tableQualifiers.TryGetValue(parts[0], out var mapped)
-                ? mapped
-                : DdlBuilder.QuoteIdentifier(parts[0]);
-            return $"{qualifier}.{DdlBuilder.QuoteIdentifier(column.PhysicalName)}";
+            var column = named.Table.Columns.FirstOrDefault(c => c.LogicalName == parts[1])?.PhysicalName
+                ?? (parts[1].StartsWith('_') ? parts[1] : null);
+            return column is null ? null : $"{named.Qualifier}.{DdlBuilder.QuoteIdentifier(column)}";
         }
 
         var baseColumn = baseTable.Columns.FirstOrDefault(c => c.LogicalName == token);
         if (baseColumn != null)
         {
-            return $"base_table.{DdlBuilder.QuoteIdentifier(baseColumn.PhysicalName)}";
+            return $"{ViewNames.BaseQualifier}.{DdlBuilder.QuoteIdentifier(baseColumn.PhysicalName)}";
         }
 
-        // System columns use logical = physical, same rule TranslateColumnNameAsync applies.
-        return token.StartsWith('_') ? $"base_table.{DdlBuilder.QuoteIdentifier(token)}" : null;
+        // System columns use logical = physical, same rule TranslateColumnName applies.
+        return token.StartsWith('_') ? $"{ViewNames.BaseQualifier}.{DdlBuilder.QuoteIdentifier(token)}" : null;
+    }
+
+    /// <summary>The tables a view reads: what each name stands for, and what the statement calls it.</summary>
+    private sealed record ViewTables(ViewNames Names, IReadOnlyDictionary<string, (string Qualifier, TableMetadata Table)> ByName);
+
+    /// <summary>
+    /// The base table is <c>base_table</c> in the statement, an aliased join its alias, and any other join the table's
+    /// physical name -- what the FROM and JOIN clauses introduce, so a name a caller writes resolves to a table the
+    /// statement can see.
+    /// </summary>
+    private async Task<ViewTables> ReadTablesAsync(ViewDefinition definition, TableMetadata baseTable, CancellationToken cancellationToken)
+    {
+        var names = ViewNames.Of(definition);
+        names.Validate();
+
+        var tables = new Dictionary<string, (string Qualifier, TableMetadata Table)>(StringComparer.Ordinal)
+        {
+            [definition.BaseTable] = (ViewNames.BaseQualifier, baseTable),
+        };
+        foreach (var join in definition.Joins)
+        {
+            var table = await GetTableMetadataAsync(join.Table, cancellationToken)
+                ?? throw new MorphDB.Core.Exceptions.TableNotFoundException(join.Table);
+            var qualifier = DdlBuilder.QuoteIdentifier(string.IsNullOrEmpty(join.Alias) ? table.PhysicalName : join.Alias);
+            tables[ViewNames.Of(join)] = (qualifier, table);
+            if (names.Tables.ContainsKey(join.Table))
+            {
+                tables.TryAdd(join.Table, (qualifier, table));
+            }
+        }
+
+        return new ViewTables(names, tables);
     }
 
     private async Task<TableMetadata?> GetTableMetadataAsync(string tableName, CancellationToken cancellationToken)

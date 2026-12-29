@@ -17,7 +17,8 @@ namespace MorphDB.Npgsql.Infrastructure;
 /// </summary>
 /// <remarks>
 /// A name is read as <see cref="ViewQueryBuilder"/> reads it: one without a table is a column of the base table, and
-/// <c>table.column</c> is a column of the table of that logical name.
+/// <c>table.column</c> is a column of the table that name stands for in the view (<see cref="ViewNames"/>) -- a joined
+/// table's alias as much as its own name.
 /// </remarks>
 internal static class ViewColumnReferences
 {
@@ -188,14 +189,14 @@ internal static class ViewColumnReferences
     {
         var found = false;
         var isBase = definition.BaseTable == table;
-        var qualified = $"{table}.{from}";
+        var names = ViewNames.Of(definition);
 
         string Name(string reference)
         {
-            if (reference == qualified)
+            if (names.Names(reference, table, from))
             {
                 found = true;
-                return $"{table}.{to}";
+                return $"{reference[..reference.IndexOf('.', StringComparison.Ordinal)]}.{to}";
             }
 
             if (isBase && reference == from)
@@ -209,12 +210,15 @@ internal static class ViewColumnReferences
 
         string Expression(string text) => SqlIdentifierRewriter.Rewrite(text, token =>
         {
-            if (token != qualified && !(isBase && token == from))
+            var qualified = names.Names(token, table, from);
+            if (!qualified && !(isBase && token == from))
                 return null;
 
             found = true;
             var column = SqlIdentifierRewriter.Written(to);
-            return token == qualified ? $"{SqlIdentifierRewriter.Written(table)}.{column}" : column;
+            return qualified
+                ? $"{SqlIdentifierRewriter.Written(token[..token.IndexOf('.', StringComparison.Ordinal)])}.{column}"
+                : column;
         });
 
         renamed = Rewrite(definition, name => name, Name, Expression);
@@ -270,8 +274,9 @@ internal static class ViewColumnReferences
     internal static bool UsesForSomethingElse(ViewDefinition definition, string table, string name)
     {
         var isBase = definition.BaseTable == table;
+        var names = ViewNames.Of(definition);
         var expressions = definition.Joins.Select(j => j.Condition).Concat(definition.Columns.Select(c => c.Expression).OfType<string>());
-        if (expressions.SelectMany(SqlIdentifierRewriter.Identifiers).Any(i => (isBase && i == name) || i == $"{table}.{name}"))
+        if (expressions.SelectMany(SqlIdentifierRewriter.Identifiers).Any(i => (isBase && i == name) || names.Names(i, table, name)))
             return true;
 
         return isBase
