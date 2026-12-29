@@ -374,3 +374,5 @@ Apache License 2.0 - see [LICENSE](./LICENSE)
 ---
 
 See [docs/](docs/) for detailed documentation.
+
+Background article: [Store first, decide the table later](https://research.iyulab.com/en/technology/formbase/) ([한국어](https://research.iyulab.com/technology/formbase/))
