@@ -120,7 +120,7 @@ public sealed record McpViewColumn(string Name, string Type);
 
 /// <summary>A view of the project.</summary>
 /// <param name="Name">The view's name.</param>
-/// <param name="BaseTable">The table it is built over.</param>
+/// <param name="BaseTable">The table, or the view, it is built over.</param>
 /// <param name="Columns">The columns it exposes.</param>
 /// <param name="Materialized">Whether it is a stored copy that is refreshed on its own terms rather than computed on every read.</param>
 /// <param name="LastRefreshedAt">When a materialized view was last refreshed; none for a view that is computed on every read.</param>

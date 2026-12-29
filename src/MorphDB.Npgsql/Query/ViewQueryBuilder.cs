@@ -19,105 +19,62 @@ public sealed class ViewQueryBuilder
 {
     private readonly IMetadataRepository _metadataRepository;
     private readonly Guid _projectId;
-    private readonly Dictionary<string, TableMetadata> _tableCache = new();
+    private readonly IViewMetadataRepository _viewRepository;
+    private readonly HashSet<string> _views;
+    private readonly Dictionary<string, ViewSource> _sources = new(StringComparer.Ordinal);
 
-    public ViewQueryBuilder(IMetadataRepository metadataRepository, Guid projectId)
+    /// <param name="metadataRepository">Where the tables are read from.</param>
+    /// <param name="viewRepository">Where the views are read from.</param>
+    /// <param name="projectId">The project whose tables and views a name is looked for among.</param>
+    /// <param name="views">
+    /// The names the view already reads views by (<see cref="ViewDefinition.Views"/>), when it is being changed. They stay
+    /// views; any other name is a table's, or a view's where no table has it.
+    /// </param>
+    public ViewQueryBuilder(
+        IMetadataRepository metadataRepository, IViewMetadataRepository viewRepository, Guid projectId, IEnumerable<string>? views = null)
     {
         _metadataRepository = metadataRepository;
+        _viewRepository = viewRepository;
         _projectId = projectId;
+        _views = new(views ?? [], StringComparer.Ordinal);
     }
 
     /// <summary>
-    /// The definition with the columns a view that names none stands for: every column of the base table, by logical
-    /// name, with its type, and the system columns <c>_id</c>, <c>_created_at</c> and <c>_updated_at</c>. A definition that
-    /// names columns, or groups, is returned as it is.
+    /// The definition as it is stored: with the names that stand for views, the type of each column taken as it is, and
+    /// the columns a view that names none stands for — every column of the base table, by logical name, and the system
+    /// columns <c>_id</c>, <c>_created_at</c> and <c>_updated_at</c>, or every column of the base view.
     /// </summary>
     public async Task<ViewDefinition> WithColumnsAsync(ViewDefinition definition, CancellationToken cancellationToken = default)
     {
+        var baseTable = await GetSourceAsync(definition.BaseTable, "baseTable", cancellationToken);
+        var tables = await ReadTablesAsync(definition, baseTable, cancellationToken);
+
         // A view that names columns is what it says. One that names none (and does not group) selects the base table's
         // own columns, by the names its reads use — never its physical ones, which no request can then address.
-        if (definition.Columns.Count > 0 || definition.GroupBy.Count > 0)
+        return definition with
         {
-            return await WithColumnTypesAsync(definition, cancellationToken);
-        }
-
-        var baseTable = await GetTableMetadataAsync(definition.BaseTable, cancellationToken)
-            ?? throw new MorphDB.Core.Exceptions.TableNotFoundException(definition.BaseTable);
-
-        List<ViewColumnSpec> columns =
-        [
-            new() { Source = SystemColumns.Id, Alias = SystemColumns.Id, DataType = MorphDataType.Uuid },
-            new() { Source = SystemColumns.CreatedAt, Alias = SystemColumns.CreatedAt, DataType = MorphDataType.DateTime },
-            new() { Source = SystemColumns.UpdatedAt, Alias = SystemColumns.UpdatedAt, DataType = MorphDataType.DateTime },
-            .. baseTable.Columns
-                .Where(c => c is { IsSystemColumn: false, IsActive: true, IsDerived: false })
-                .OrderBy(c => c.OrdinalPosition)
-                .Select(c => new ViewColumnSpec { Source = c.LogicalName, Alias = c.LogicalName, DataType = c.DataType }),
-        ];
-
-        return new ViewDefinition
-        {
-            BaseTable = definition.BaseTable,
-            Joins = definition.Joins,
-            Columns = columns,
-            Filters = definition.Filters,
-            GroupBy = definition.GroupBy,
-            OrderBy = definition.OrderBy,
-            Limit = definition.Limit,
-            Distinct = definition.Distinct,
+            Views = [.. _sources.Where(s => s.Value.IsView).Select(s => s.Key).Order(StringComparer.Ordinal)],
+            Columns = definition.Columns.Count == 0 && definition.GroupBy.Count == 0
+                ? baseTable.DefaultColumns
+                : [.. definition.Columns.Select(c => WithType(c, baseTable, tables))],
         };
     }
 
     /// <summary>
-    /// The definition with the type of each plain column that names none: a column taken as it is from a table has the
-    /// type of the column it is taken from, not "text". Expressions and aggregates keep what they declared.
+    /// The column with a type, when it names none and is taken as it is from a table: the type of the column it is taken
+    /// from, not "text". Expressions and aggregates keep what they declared.
     /// </summary>
-    private async Task<ViewDefinition> WithColumnTypesAsync(ViewDefinition definition, CancellationToken cancellationToken)
-    {
-        var baseTable = await GetTableMetadataAsync(definition.BaseTable, cancellationToken)
-            ?? throw new MorphDB.Core.Exceptions.TableNotFoundException(definition.BaseTable);
-        var tables = await ReadTablesAsync(definition, baseTable, cancellationToken);
+    private static ViewColumnSpec WithType(ViewColumnSpec column, ViewSource baseTable, ViewTables tables) =>
+        column is { DataType: null, Aggregation: null, Source: { Length: > 0 } source } && string.IsNullOrEmpty(column.Expression)
+        && SourceType(source, baseTable, tables) is { } type
+            ? new ViewColumnSpec { Source = column.Source, Alias = column.Alias, DataType = type }
+            : column;
 
-        var columns = new List<ViewColumnSpec>(definition.Columns.Count);
-        foreach (var column in definition.Columns)
-        {
-            var type = column is { DataType: null, Aggregation: null, Source: { Length: > 0 } source } && string.IsNullOrEmpty(column.Expression)
-                ? SourceType(source, baseTable, tables)
-                : null;
-            columns.Add(type is null
-                ? column
-                : new ViewColumnSpec { Source = column.Source, Expression = column.Expression, Alias = column.Alias, DataType = type, Aggregation = column.Aggregation });
-        }
-
-        return new ViewDefinition
-        {
-            BaseTable = definition.BaseTable,
-            Joins = definition.Joins,
-            Columns = columns,
-            Filters = definition.Filters,
-            GroupBy = definition.GroupBy,
-            OrderBy = definition.OrderBy,
-            Limit = definition.Limit,
-            Distinct = definition.Distinct,
-        };
-    }
-
-    private static MorphDataType? SourceType(string source, TableMetadata baseTable, ViewTables tables)
+    private static MorphDataType? SourceType(string source, ViewSource baseTable, ViewTables tables)
     {
         var parts = source.Split('.', 2);
-        var columnName = parts[^1];
         var table = parts.Length == 1 ? baseTable : tables.ByName.TryGetValue(parts[0], out var named) ? named.Table : null;
-        if (table?.Columns.FirstOrDefault(c => c.LogicalName == columnName) is { } column)
-        {
-            return column.DataType;
-        }
-
-        return columnName switch
-        {
-            SystemColumns.Id => MorphDataType.Uuid,
-            SystemColumns.CreatedAt or SystemColumns.UpdatedAt => MorphDataType.DateTime,
-            _ => null,
-        };
+        return table?.TypeOf(parts[^1]);
     }
 
     /// <summary>
@@ -137,12 +94,7 @@ public sealed class ViewQueryBuilder
         var sb = new StringBuilder();
 
         // Load base table metadata
-        var baseTable = await GetTableMetadataAsync(definition.BaseTable, cancellationToken);
-        if (baseTable == null)
-        {
-            throw new MorphDB.Core.Exceptions.TableNotFoundException(definition.BaseTable);
-        }
-
+        var baseTable = await GetSourceAsync(definition.BaseTable, "baseTable", cancellationToken);
         var tables = await ReadTablesAsync(definition, baseTable, cancellationToken);
 
         // Build SELECT clause
@@ -218,15 +170,22 @@ public sealed class ViewQueryBuilder
             whereParts.Add($"({declared})");
         }
 
-        // Add project isolation -- and, on a soft-delete base table, only the rows a list of it shows.
-        whereParts.Add($"base_table.\"project_id\" = '{_projectId}'");
+        // Add project isolation -- and, on a soft-delete base table, only the rows a list of it shows. A base view
+        // holds both already.
+        if (!baseTable.IsView)
+        {
+            whereParts.Add($"base_table.\"project_id\" = '{_projectId}'");
+        }
         if (baseTable.SoftDeleteEnabled)
         {
             whereParts.Add($"base_table.{SystemColumns.DeletedAt} IS NULL");
         }
 
-        sb.Append("\nWHERE ");
-        sb.Append(string.Join(" AND ", whereParts));
+        if (whereParts.Count > 0)
+        {
+            sb.Append("\nWHERE ");
+            sb.Append(string.Join(" AND ", whereParts));
+        }
 
         // Build GROUP BY clause
         if (definition.GroupBy.Count > 0)
@@ -267,7 +226,7 @@ public sealed class ViewQueryBuilder
 
     private static string BuildColumnExpression(
         ViewColumnSpec col,
-        TableMetadata baseTable,
+        ViewSource baseTable,
         ViewTables tables)
     {
         var sb = new StringBuilder();
@@ -305,7 +264,7 @@ public sealed class ViewQueryBuilder
 
     private static string BuildFilterCondition(
         ViewFilterSpec filter,
-        TableMetadata baseTable,
+        ViewSource baseTable,
         ViewTables tables)
     {
         var fieldPhysical = TranslateColumnName(filter.Field, baseTable, tables);
@@ -385,7 +344,7 @@ public sealed class ViewQueryBuilder
 
     private static string TranslateColumnName(
         string logicalName,
-        TableMetadata baseTable,
+        ViewSource baseTable,
         ViewTables tables)
     {
         // Check for table prefix (e.g., "orders.customer_id")
@@ -399,15 +358,13 @@ public sealed class ViewQueryBuilder
                 return $"{DdlBuilder.QuoteIdentifier(parts[0])}.{DdlBuilder.QuoteIdentifier(parts[1])}";
             }
 
-            var column = named.Table.Columns.FirstOrDefault(c => c.LogicalName == parts[1]);
-            return $"{named.Qualifier}.{DdlBuilder.QuoteIdentifier(column?.PhysicalName ?? parts[1])}";
+            return $"{named.Qualifier}.{DdlBuilder.QuoteIdentifier(named.Table.PhysicalColumn(parts[1]) ?? parts[1])}";
         }
 
         // Look in base table
-        var baseColumn = baseTable.Columns.FirstOrDefault(c => c.LogicalName == logicalName);
-        if (baseColumn != null)
+        if (baseTable.PhysicalColumn(logicalName) is { } baseColumn)
         {
-            return $"base_table.{DdlBuilder.QuoteIdentifier(baseColumn.PhysicalName)}";
+            return $"base_table.{DdlBuilder.QuoteIdentifier(baseColumn)}";
         }
 
         // System columns use logical = physical
@@ -454,10 +411,10 @@ public sealed class ViewQueryBuilder
     /// safely quote-and-assume on a miss -- a token here that fails to resolve is left as-is, since
     /// it may well be a keyword or function name rather than an unknown column.
     /// </summary>
-    private static string TranslateIdentifiers(string text, TableMetadata baseTable, ViewTables tables) =>
+    private static string TranslateIdentifiers(string text, ViewSource baseTable, ViewTables tables) =>
         SqlIdentifierRewriter.Rewrite(text, token => TranslateColumnReference(token, baseTable, tables));
 
-    private static string? TranslateColumnReference(string token, TableMetadata baseTable, ViewTables tables)
+    private static string? TranslateColumnReference(string token, ViewSource baseTable, ViewTables tables)
     {
         var parts = token.Split('.', 2);
         if (parts.Length == 2)
@@ -468,15 +425,14 @@ public sealed class ViewQueryBuilder
                 return null;
             }
 
-            var column = named.Table.Columns.FirstOrDefault(c => c.LogicalName == parts[1])?.PhysicalName
+            var column = named.Table.PhysicalColumn(parts[1])
                 ?? (parts[1].StartsWith('_') ? parts[1] : null);
             return column is null ? null : $"{named.Qualifier}.{DdlBuilder.QuoteIdentifier(column)}";
         }
 
-        var baseColumn = baseTable.Columns.FirstOrDefault(c => c.LogicalName == token);
-        if (baseColumn != null)
+        if (baseTable.PhysicalColumn(token) is { } baseColumn)
         {
-            return $"{ViewNames.BaseQualifier}.{DdlBuilder.QuoteIdentifier(baseColumn.PhysicalName)}";
+            return $"{ViewNames.BaseQualifier}.{DdlBuilder.QuoteIdentifier(baseColumn)}";
         }
 
         // System columns use logical = physical, same rule TranslateColumnName applies.
@@ -484,26 +440,25 @@ public sealed class ViewQueryBuilder
     }
 
     /// <summary>The tables a view reads: what each name stands for, and what the statement calls it.</summary>
-    private sealed record ViewTables(ViewNames Names, IReadOnlyDictionary<string, (string Qualifier, TableMetadata Table)> ByName);
+    private sealed record ViewTables(ViewNames Names, IReadOnlyDictionary<string, (string Qualifier, ViewSource Table)> ByName);
 
     /// <summary>
     /// The base table is <c>base_table</c> in the statement, an aliased join its alias, and any other join the table's
     /// physical name -- what the FROM and JOIN clauses introduce, so a name a caller writes resolves to a table the
     /// statement can see.
     /// </summary>
-    private async Task<ViewTables> ReadTablesAsync(ViewDefinition definition, TableMetadata baseTable, CancellationToken cancellationToken)
+    private async Task<ViewTables> ReadTablesAsync(ViewDefinition definition, ViewSource baseTable, CancellationToken cancellationToken)
     {
         var names = ViewNames.Of(definition);
         names.Validate();
 
-        var tables = new Dictionary<string, (string Qualifier, TableMetadata Table)>(StringComparer.Ordinal)
+        var tables = new Dictionary<string, (string Qualifier, ViewSource Table)>(StringComparer.Ordinal)
         {
             [definition.BaseTable] = (ViewNames.BaseQualifier, baseTable),
         };
         foreach (var join in definition.Joins)
         {
-            var table = await GetTableMetadataAsync(join.Table, cancellationToken)
-                ?? throw new MorphDB.Core.Exceptions.TableNotFoundException(join.Table);
+            var table = await GetSourceAsync(join.Table, "joins", cancellationToken);
             var qualifier = DdlBuilder.QuoteIdentifier(string.IsNullOrEmpty(join.Alias) ? table.PhysicalName : join.Alias);
             tables[ViewNames.Of(join)] = (qualifier, table);
             if (names.Tables.ContainsKey(join.Table))
@@ -515,20 +470,38 @@ public sealed class ViewQueryBuilder
         return new ViewTables(names, tables);
     }
 
-    private async Task<TableMetadata?> GetTableMetadataAsync(string tableName, CancellationToken cancellationToken)
+    /// <summary>The table called <paramref name="name"/>, or the view.</summary>
+    /// <exception cref="TableNotFoundException">There is neither.</exception>
+    /// <exception cref="ValidationException">It is a materialized view, which no view reads.</exception>
+    private async Task<ViewSource> GetSourceAsync(string name, string field, CancellationToken cancellationToken)
     {
-        if (_tableCache.TryGetValue(tableName, out var cached))
+        if (_sources.TryGetValue(name, out var known))
         {
-            return cached;
+            return known;
         }
 
-        var metadata = await _metadataRepository.GetTableByNameAsync(_projectId, tableName, includeColumns: true, cancellationToken);
-        if (metadata != null)
+        var table = _views.Contains(name)
+            ? null
+            : await _metadataRepository.GetTableByNameAsync(_projectId, name, includeColumns: true, cancellationToken);
+        return _sources[name] = table is not null
+            ? ViewSource.Of(table)
+            : ViewSource.Of(await GetReadableViewAsync(name, field, cancellationToken));
+    }
+
+    private async Task<ViewMetadata> GetReadableViewAsync(string name, string field, CancellationToken cancellationToken)
+    {
+        var view = await _viewRepository.GetViewByNameAsync(_projectId, name, cancellationToken)
+            ?? throw new TableNotFoundException(name);
+        if (view.IsMaterialized)
         {
-            _tableCache[tableName] = metadata;
+            // No policy filters the copy, and only a read of the copy itself asks whether the caller may have it.
+            throw new ValidationException(
+                field, $"cannot read '{name}': it is a materialized view, a stored copy no row-level security policy filters. "
+                + "Read a plain view, or the tables it is made from.");
         }
 
-        return metadata;
+        ValidateInlineExpressions(view.Definition);
+        return view;
     }
 
     private static string MapJoinType(ViewJoinType joinType) => joinType switch

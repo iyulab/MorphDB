@@ -82,12 +82,14 @@ public sealed class PostgresViewManager : IViewManager
             throw new DuplicateNameException("View", request.Name);
         }
 
+        await using var viewsLock = await LockViewsAsync(request.ProjectId, request.Definition, [], cancellationToken);
+
         var physicalName = await FreeViewNameAsync(request.ProjectId, request.Name, viewId, cancellationToken);
 
-        await using var tableLocks = await LockTablesAsync(request.ProjectId, request.Definition, cancellationToken);
+        await using var tableLocks = await LockTablesAsync(request.ProjectId, request.Definition, [], cancellationToken);
 
         // Build the SELECT statement from view definition
-        var queryBuilder = new ViewQueryBuilder(_metadataRepository, request.ProjectId);
+        var queryBuilder = new ViewQueryBuilder(_metadataRepository, _viewRepository, request.ProjectId);
         var definition = await queryBuilder.WithColumnsAsync(request.Definition, cancellationToken);
         var selectStatement = await queryBuilder.BuildSelectStatementAsync(definition, cancellationToken);
 
@@ -182,6 +184,13 @@ public sealed class PostgresViewManager : IViewManager
             $"view:{request.ViewId}",
             _options.LockTimeout,
             cancellationToken);
+        await using var viewsLock = view.IsMaterialized
+            ? request.Definition is null ? null : await LockViewsAsync(view.ProjectId, request.Definition, view.Definition.Views, cancellationToken)
+            : await LockViewsAsync(view.ProjectId, cancellationToken);
+
+        // As it is now that nothing else changes it: which of its names stand for views may have been rewritten.
+        view = await _viewRepository.GetViewByIdAsync(request.ViewId, cancellationToken)
+            ?? throw new NotFoundException("View", request.ViewId.ToString());
 
         // A name another view has: said before anything is built, and again by the database's own uniqueness
         // if a view is being created under it at this moment.
@@ -197,11 +206,12 @@ public sealed class PostgresViewManager : IViewManager
         string? selectStatement = null;
         await using var tableLocks = request.Definition is null
             ? null
-            : await LockTablesAsync(view.ProjectId, request.Definition, cancellationToken);
+            : await LockTablesAsync(view.ProjectId, request.Definition, view.Definition.Views, cancellationToken);
         if (request.Definition != null)
         {
-            var queryBuilder = new ViewQueryBuilder(_metadataRepository, view.ProjectId);
+            var queryBuilder = new ViewQueryBuilder(_metadataRepository, _viewRepository, view.ProjectId, view.Definition.Views);
             definition = await queryBuilder.WithColumnsAsync(request.Definition, cancellationToken);
+            await RefuseCycleAsync(view, definition, cancellationToken);
             selectStatement = await queryBuilder.BuildSelectStatementAsync(definition, cancellationToken);
         }
 
@@ -221,10 +231,14 @@ public sealed class PostgresViewManager : IViewManager
                     }
                     else
                     {
-                        await ReplaceViewAsync(connection, transaction, view.PhysicalName, selectStatement, cancellationToken);
+                        await ViewReaders.ReplaceAsync(
+                            connection, transaction, view.LogicalName, view.PhysicalName, selectStatement, cancellationToken);
                     }
                 });
             }
+
+            if (request.Name is not null && request.Name != view.LogicalName)
+                await TableReferences.RenameAsync(connection, transaction, view, request.Name, cancellationToken);
 
             // Update metadata
             await _viewRepository.UpdateViewAsync(
@@ -268,24 +282,35 @@ public sealed class PostgresViewManager : IViewManager
             $"view:{viewId}",
             _options.LockTimeout,
             cancellationToken);
+        await using var viewsLock = view.IsMaterialized ? null : await LockViewsAsync(view.ProjectId, cancellationToken);
 
         // The drop, the soft deletion and the log entry are one change: a view whose deletion cannot be
         // written down is still there.
-        await SchemaUnit.RunAsync(_connections, async (connection, transaction) =>
+        try
         {
-            // Drop the view from PostgreSQL
-            var dropSql = view.IsMaterialized
-                ? DdlBuilder.BuildDropMaterializedView(view.PhysicalName)
-                : DdlBuilder.BuildDropView(view.PhysicalName);
-            await connection.ExecuteAsync(new CommandDefinition(dropSql, transaction: transaction, cancellationToken: cancellationToken));
+            await SchemaUnit.RunAsync(_connections, async (connection, transaction) =>
+            {
+                // Drop the view from PostgreSQL
+                var dropSql = view.IsMaterialized
+                    ? DdlBuilder.BuildDropMaterializedView(view.PhysicalName)
+                    : DdlBuilder.BuildDropView(view.PhysicalName);
+                await connection.ExecuteAsync(new CommandDefinition(dropSql, transaction: transaction, cancellationToken: cancellationToken));
 
-            // Soft delete metadata
-            await _viewRepository.SoftDeleteViewAsync(viewId, transaction, cancellationToken);
+                // Soft delete metadata
+                await _viewRepository.SoftDeleteViewAsync(viewId, transaction, cancellationToken);
 
-            // Log the change
-            await _changeLogger.LogViewDeletedAsync(viewId, view.LogicalName, transaction, cancellationToken);
-            return true;
-        }, cancellationToken);
+                // Log the change
+                await _changeLogger.LogViewDeletedAsync(viewId, view.LogicalName, transaction, cancellationToken);
+                return true;
+            }, cancellationToken);
+        }
+        catch (PostgresException pg) when (pg.SqlState == PostgresErrorCodes.DependentObjectsStillExist)
+        {
+            // Another view reads it, and the DROP carries no CASCADE: the caller changes or deletes that one first, and
+            // is told which. (The failed change has been rolled back; they are read on a connection of their own.)
+            await using var connection = await _connections.OpenSystemAsync(cancellationToken);
+            throw await TableReferences.DeleteRefusalAsync(connection, view, cancellationToken);
+        }
     }
 
     public async Task RefreshMaterializedViewAsync(
@@ -352,36 +377,32 @@ public sealed class PostgresViewManager : IViewManager
 
         var lastRefresh = view.LastRefreshedAt.Value;
 
-        // Check base table
-        var baseTable = await _metadataRepository.GetTableByNameAsync(
-            view.ProjectId, view.Definition.BaseTable, cancellationToken: cancellationToken);
-        if (baseTable == null)
+        if (!await ChangedSinceAsync(view.ProjectId, view.Definition, lastRefresh, cancellationToken))
         {
-            return true; // Base table not found, consider stale
+            return false;
         }
 
-        if (baseTable.UpdatedAt > lastRefresh)
-        {
-            return true;
-        }
+        await _viewRepository.UpdateStaleStatusAsync(viewId, true, cancellationToken);
+        return true;
+    }
 
-        // Check all joined tables
-        foreach (var join in view.Definition.Joins)
+    /// <summary>Whether a table or a view <paramref name="definition"/> reads, through another view too, is gone or has changed since.</summary>
+    private async Task<bool> ChangedSinceAsync(
+        Guid projectId, ViewDefinition definition, DateTimeOffset since, CancellationToken cancellationToken)
+    {
+        foreach (var name in Reads(definition))
         {
-            var joinedTable = await _metadataRepository.GetTableByNameAsync(
-                view.ProjectId, join.Table, cancellationToken: cancellationToken);
-
-            if (joinedTable == null)
+            if (definition.Views.Contains(name))
             {
-                // Joined table not found - could be an error or the table was deleted
-                return true;
+                var read = await _viewRepository.GetViewByNameAsync(projectId, name, cancellationToken);
+                if (read is null || read.UpdatedAt > since || await ChangedSinceAsync(projectId, read.Definition, since, cancellationToken))
+                    return true;
             }
-
-            if (joinedTable.UpdatedAt > lastRefresh)
+            else
             {
-                // Mark as stale and update metadata
-                await _viewRepository.UpdateStaleStatusAsync(viewId, true, cancellationToken);
-                return true;
+                var table = await _metadataRepository.GetTableByNameAsync(projectId, name, cancellationToken: cancellationToken);
+                if (table is null || table.UpdatedAt > since)
+                    return true;
             }
         }
 
@@ -492,34 +513,6 @@ public sealed class PostgresViewManager : IViewManager
             "every name in a join condition or column expression must be a column of the base table or of a joined table, "
             + "written as the table's own reads name it, and as table.column when it belongs to a joined table (each part may be quoted).",
             build);
-
-    /// <summary>
-    /// Gives a view another query. PostgreSQL replaces a view in place, keeping what was granted on it, only while its
-    /// columns stay and new ones come last; a change that takes a column away, renames or retypes one builds the view anew.
-    /// </summary>
-    private static async Task ReplaceViewAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        string physicalName,
-        string selectStatement,
-        CancellationToken cancellationToken)
-    {
-        async Task ExecuteAsync(string statement) => await connection.ExecuteAsync(
-            new CommandDefinition(statement, transaction: transaction, cancellationToken: cancellationToken));
-
-        const string beforeReplace = "before_replace";
-        await transaction.SaveAsync(beforeReplace, cancellationToken);
-        try
-        {
-            await ExecuteAsync(DdlBuilder.BuildCreateOrReplaceView(physicalName, selectStatement));
-        }
-        catch (PostgresException pg) when (pg.SqlState == PostgresErrorCodes.InvalidTableDefinition)
-        {
-            await transaction.RollbackAsync(beforeReplace, cancellationToken);
-            await ExecuteAsync(DdlBuilder.BuildDropView(physicalName));
-            await ExecuteAsync(DdlBuilder.BuildCreateView(physicalName, selectStatement));
-        }
-    }
 
     /// <summary>
     /// Creates a materialized view — in place of the one it has, when <paramref name="replace"/> —
@@ -736,17 +729,67 @@ public sealed class PostgresViewManager : IViewManager
     /// renamed between the definition being translated and being stored would leave the view naming it by its old name. A
     /// rename ahead of this one is seen by the translation, which then refuses the name; one behind it finds the view.
     /// </summary>
-    private async Task<TableDdlLocks> LockTablesAsync(Guid projectId, ViewDefinition definition, CancellationToken cancellationToken)
+    private async Task<TableDdlLocks> LockTablesAsync(
+        Guid projectId, ViewDefinition definition, IReadOnlyList<string> views, CancellationToken cancellationToken)
     {
         var tables = new List<Guid>();
-        foreach (var name in definition.Joins.Select(j => j.Table).Append(definition.BaseTable).Distinct(StringComparer.Ordinal))
+        foreach (var name in Reads(definition).Except(views, StringComparer.Ordinal))
         {
-            // One that is not there is the translation's to refuse.
+            // One that is not there is a view, or the translation's to refuse.
             if (await _metadataRepository.GetTableByNameAsync(projectId, name, cancellationToken: cancellationToken) is { } table)
                 tables.Add(table.TableId);
         }
 
         return await TableDdlLocks.AcquireAsync(_lockManager, tables, _options.LockTimeout, cancellationToken);
+    }
+
+    /// <summary>
+    /// The lock a view that reads a view is stored under, and a view another may read is changed, renamed or deleted under:
+    /// one for the project. Of two such changes the later sees the earlier, so neither a name nor a column goes missing in
+    /// between, and two views cannot each be made to read the other at the same moment.
+    /// </summary>
+    private Task<IAsyncDisposable> LockViewsAsync(Guid projectId, CancellationToken cancellationToken) =>
+        _lockManager.AcquireDdlLockAsync($"views:{projectId:N}", _options.LockTimeout, cancellationToken);
+
+    /// <summary>
+    /// <see cref="LockViewsAsync(Guid, CancellationToken)"/> when <paramref name="definition"/> reads something that is not a
+    /// table; a view over tables alone waits for no other view, however long that one takes to fill.
+    /// </summary>
+    private async Task<IAsyncDisposable?> LockViewsAsync(
+        Guid projectId, ViewDefinition definition, IReadOnlyList<string> views, CancellationToken cancellationToken)
+    {
+        foreach (var name in Reads(definition))
+        {
+            if (views.Contains(name) || await _metadataRepository.GetTableByNameAsync(projectId, name, cancellationToken: cancellationToken) is null)
+                return await LockViewsAsync(projectId, cancellationToken);
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> Reads(ViewDefinition definition) =>
+        definition.Joins.Select(j => j.Table).Prepend(definition.BaseTable).Distinct(StringComparer.Ordinal);
+
+    /// <summary>Refuses a definition by which <paramref name="view"/> would read itself, saying through which views.</summary>
+    private async Task RefuseCycleAsync(ViewMetadata view, ViewDefinition definition, CancellationToken cancellationToken)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var paths = new Stack<List<string>>(definition.Views.Select(name => (List<string>)[view.LogicalName, name]));
+        while (paths.TryPop(out var path))
+        {
+            if (path[^1] == view.LogicalName)
+            {
+                throw new ValidationException(
+                    definition.BaseTable == path[1] ? "baseTable" : "joins",
+                    $"make the view read itself: {string.Join(" reads ", path.Select(name => $"'{name}'"))}.");
+            }
+
+            if (!seen.Add(path[^1]) || await _viewRepository.GetViewByNameAsync(view.ProjectId, path[^1], cancellationToken) is not { } read)
+                continue;
+
+            foreach (var name in read.Definition.Views)
+                paths.Push([.. path, name]);
+        }
     }
 
     private static List<ViewColumnMetadata> BuildViewColumns(Guid viewId, ViewDefinition definition)

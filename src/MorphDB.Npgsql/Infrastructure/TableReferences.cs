@@ -32,8 +32,10 @@ internal static class TableReferences
         string to,
         CancellationToken cancellationToken)
     {
-        await ViewColumnReferences.WriteAsync(
-            connection, transaction, await PlanViewsAsync(connection, transaction, table, to, cancellationToken), cancellationToken);
+        var views = await PlanViewsAsync(
+            connection, transaction, table.ProjectId, table.LogicalName, isView: false,
+            table.Columns.Select(c => c.LogicalName).ToHashSet(StringComparer.Ordinal), to, cancellationToken);
+        await ViewColumnReferences.WriteAsync(connection, transaction, views, cancellationToken);
 
         foreach (var config in (string[])["lookup_config", "rollup_config"])
         {
@@ -52,6 +54,43 @@ internal static class TableReferences
     }
 
     /// <summary>
+    /// Follows the rename of <paramref name="view"/> — as it is before it — to <paramref name="to"/> in every view that reads
+    /// it, on the transaction of the rename.
+    /// </summary>
+    /// <exception cref="SchemaException">
+    /// <c>VIEW_USED_BY_VIEW</c>: a view names columns by the view's name and cannot by <paramref name="to"/>, or already uses
+    /// <paramref name="to"/> for something else it reads.
+    /// </exception>
+    public static async Task RenameAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        ViewMetadata view,
+        string to,
+        CancellationToken cancellationToken)
+    {
+        var views = await PlanViewsAsync(
+            connection, transaction, view.ProjectId, view.LogicalName, isView: true,
+            view.Columns.Select(c => c.LogicalName).ToHashSet(StringComparer.Ordinal), to, cancellationToken);
+        await ViewColumnReferences.WriteAsync(connection, transaction, views, cancellationToken);
+    }
+
+    /// <summary>The refusal for a view that could not be deleted because other views read it, naming them.</summary>
+    public static async Task<SchemaException> DeleteRefusalAsync(
+        NpgsqlConnection connection,
+        ViewMetadata view,
+        CancellationToken cancellationToken)
+    {
+        var readers = await ViewColumnReferences.ReadersAsync(connection, view.PhysicalName, column: null, cancellationToken);
+        return new SchemaException(
+            "VIEW_HAS_DEPENDENTS",
+            readers.Count == 0
+                ? $"View '{view.LogicalName}' cannot be deleted while other objects depend on it. Delete those first."
+                : $"View '{view.LogicalName}' cannot be deleted: it is read by {(readers.Count == 1 ? "view" : "views")} "
+                    + $"{string.Join(", ", readers.Select(v => $"'{v}'"))}. "
+                    + (readers.Count == 1 ? "Change or delete that view first." : "Change or delete those views first."));
+    }
+
+    /// <summary>
     /// The refusal for a table that could not be deleted because PostgreSQL objects depend on it, naming the views that read
     /// it and the relations whose foreign key points at it. The views are asked of PostgreSQL's catalog, which refused.
     /// </summary>
@@ -60,7 +99,7 @@ internal static class TableReferences
         TableMetadata table,
         CancellationToken cancellationToken)
     {
-        var views = await ViewColumnReferences.ReadersAsync(connection, table, column: null, cancellationToken);
+        var views = await ViewColumnReferences.ReadersAsync(connection, table.PhysicalName, column: null, cancellationToken);
         var relations = (await connection.QueryAsync<(string Name, string Source)>(new CommandDefinition(
             """
             SELECT r.logical_name, source.logical_name
@@ -99,32 +138,33 @@ internal static class TableReferences
     private static async Task<List<(Guid ViewId, ViewDefinition Definition)>> PlanViewsAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
-        TableMetadata table,
+        Guid projectId,
+        string from,
+        bool isView,
+        IReadOnlySet<string> columns,
         string to,
         CancellationToken cancellationToken)
     {
-        var columns = table.Columns.Select(c => c.LogicalName).ToHashSet(StringComparer.Ordinal);
+        SchemaException Refused(string because) => new(
+            isView ? "VIEW_USED_BY_VIEW" : "TABLE_USED_BY_VIEW",
+            $"{(isView ? "View" : "Table")} '{from}' cannot be renamed to '{to}': view {because}");
+
         var rewritten = new List<(Guid ViewId, ViewDefinition Definition)>();
-        foreach (var (viewId, name, definition) in await ViewColumnReferences.ReadDefinitionsAsync(connection, transaction, table, cancellationToken))
+        foreach (var (viewId, name, definition) in await ViewColumnReferences.ReadDefinitionsAsync(
+            connection, transaction, projectId, from, isView, cancellationToken))
         {
             var names = ViewNames.Of(definition);
-            if (Taken(definition, names, table.LogicalName, to, columns))
+            if (Taken(definition, names, from, to, columns))
+                throw Refused($"'{name}' reads it and already uses '{to}' for something else. Change the view first, or choose another name.");
+
+            if (to.Contains('.', StringComparison.Ordinal) && !names.IsAlias(from) && Qualifies(definition, from, columns))
             {
-                throw new SchemaException(
-                    "TABLE_USED_BY_VIEW",
-                    $"Table '{table.LogicalName}' cannot be renamed to '{to}': view '{name}' reads it and already uses '{to}' for "
-                    + "something else. Change the view first, or choose another name.");
+                throw Refused(
+                    $"'{name}' writes the {(isView ? "view" : "table")}'s name before a column, and reads what stands before the first "
+                    + "dot as the table. Change the view first, or choose a name without a dot.");
             }
 
-            if (to.Contains('.', StringComparison.Ordinal) && !names.IsAlias(table.LogicalName) && Qualifies(definition, table.LogicalName, columns))
-            {
-                throw new SchemaException(
-                    "TABLE_USED_BY_VIEW",
-                    $"Table '{table.LogicalName}' cannot be renamed to '{to}': view '{name}' writes the table's name before a column, and "
-                    + "reads what stands before the first dot as the table. Change the view first, or choose a name without a dot.");
-            }
-
-            rewritten.Add((viewId, Rename(definition, table.LogicalName, to, columns)));
+            rewritten.Add((viewId, Rename(definition, from, to, columns)));
         }
 
         return rewritten;
@@ -150,13 +190,15 @@ internal static class TableReferences
     }
 
     /// <summary>
-    /// Whether <paramref name="to"/> stands for something else in <paramref name="definition"/>: the alias of another table,
-    /// the alias of this one where the view also reads it by its name, or what is written before a column.
+    /// Whether <paramref name="to"/> stands for something else in <paramref name="definition"/>: a view beside the table or a
+    /// table beside the view — the two may share a name in the project, and not in one definition —, the alias of another
+    /// table, the alias of this one where the view also reads it by its name, or what is written before a column.
     /// </summary>
     private static bool Taken(ViewDefinition definition, ViewNames names, string table, string to, IReadOnlySet<string> columns) =>
-        names.IsAlias(to)
+        definition.BaseTable == to || definition.Joins.Any(j => j.Table == to)
+        || (names.IsAlias(to)
             ? names.Tables[to] != table || names.ReadsByItsName(table)
-            : Qualifies(definition, to, columns);
+            : Qualifies(definition, to, columns));
 
     /// <summary>Whether <paramref name="definition"/> writes <paramref name="table"/> before a column.</summary>
     internal static bool Qualifies(ViewDefinition definition, string table, IReadOnlySet<string> columns) =>

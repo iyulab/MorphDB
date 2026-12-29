@@ -15,7 +15,7 @@ namespace MorphDB.Tests.Unit;
 public class ViewQueryBuilderExpressionGateTests
 {
     private static ViewQueryBuilder StrictBuilder() =>
-        new(new Mock<IMetadataRepository>(MockBehavior.Strict).Object, Guid.NewGuid());
+        new(new Mock<IMetadataRepository>(MockBehavior.Strict).Object, new Mock<IViewMetadataRepository>(MockBehavior.Strict).Object, Guid.NewGuid());
 
     [Theory]
     [InlineData("price * quantity; DROP TABLE orders")]
@@ -62,7 +62,7 @@ public class ViewQueryBuilderExpressionGateTests
         // A loose repository that knows no tables: passing the gate means the builder gets as far
         // as asking for the base table and reporting it missing -- not an INVALID_EXPRESSION.
         var repository = new Mock<IMetadataRepository>();
-        var builder = new ViewQueryBuilder(repository.Object, Guid.NewGuid());
+        var builder = new ViewQueryBuilder(repository.Object, new Mock<IViewMetadataRepository>().Object, Guid.NewGuid());
         var definition = new ViewDefinition
         {
             BaseTable = "orders",

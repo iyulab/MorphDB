@@ -228,6 +228,39 @@ public class NativeRowLevelSecurityTests
     }
 
     /// <summary>
+    /// A view over a view reads the table underneath as its caller too, and a materialized view is kept from a table with a
+    /// policy through the view between — also when it is that view that comes to read the table.
+    /// </summary>
+    [Fact]
+    public async Task A_view_over_a_view_shows_only_the_rows_the_caller_may_read()
+    {
+        var docs = await CreateDocumentsWithOwnerPolicyAsync();
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        await _rls.Views.CreateViewAsync(TitlesView(docs.ProjectId, "rls_lower_" + suffix, docs.Name, materialized: false), TestContext.Current.CancellationToken);
+        await _rls.Views.CreateViewAsync(TitlesView(docs.ProjectId, "rls_upper_" + suffix, "rls_lower_" + suffix, materialized: false), TestContext.Current.CancellationToken);
+
+        foreach (var (who, caller, visible) in docs.Callers)
+        {
+            var result = await As(caller, () => _rls.Views.QueryViewAsync(
+                new ViewQueryRequest { ProjectId = docs.ProjectId, ViewName = "rls_upper_" + suffix }));
+            result.TotalCount.Should().Be(visible.Length, who);
+        }
+
+        var copyOfGuarded = () => _rls.Views.CreateViewAsync(TitlesView(docs.ProjectId, "rls_copy_" + suffix, "rls_upper_" + suffix, materialized: true));
+        (await copyOfGuarded.Should().ThrowAsync<SchemaException>()).Which.Message.Should().Contain(docs.Name);
+
+        var open = await _rls.CreateDocumentsAsync(docs.ProjectId, "rls_open");
+        var between = await _rls.Views.CreateViewAsync(TitlesView(docs.ProjectId, "rls_between_" + suffix, open.LogicalName, materialized: false), TestContext.Current.CancellationToken);
+        await _rls.Views.CreateViewAsync(TitlesView(docs.ProjectId, "rls_copy_" + suffix, "rls_between_" + suffix, materialized: true), TestContext.Current.CancellationToken);
+        var change = () => _rls.Views.UpdateViewAsync(new UpdateViewRequest
+        {
+            ViewId = between.ViewId,
+            Definition = TitlesView(docs.ProjectId, "", docs.Name, materialized: false).Definition,
+        });
+        (await change.Should().ThrowAsync<SchemaException>()).Which.Message.Should().Contain("rls_copy_" + suffix).And.Contain(docs.Name);
+    }
+
+    /// <summary>
     /// A connection that never went through MorphDB — a tool given MorphDB's credentials — is the
     /// role the policies restrict, with nobody in its context, and sees none of the rows a policy guards.
     /// </summary>

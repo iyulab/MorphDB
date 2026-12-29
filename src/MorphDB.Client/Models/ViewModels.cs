@@ -47,13 +47,13 @@ public sealed class CreateViewRequest
 {
     public required string Name { get; init; }
 
-    /// <summary>The table the view reads from.</summary>
+    /// <summary>The table, or the view, the view reads from.</summary>
     public required string BaseTable { get; init; }
 
     /// <summary>The columns the view exposes.</summary>
     public IReadOnlyList<ViewColumn> Columns { get; init; } = [];
 
-    /// <summary>Further tables joined to the base table.</summary>
+    /// <summary>Further tables or views joined to it.</summary>
     public IReadOnlyList<ViewJoin>? Joins { get; init; }
 
     /// <summary>Conditions every row of the view meets.</summary>

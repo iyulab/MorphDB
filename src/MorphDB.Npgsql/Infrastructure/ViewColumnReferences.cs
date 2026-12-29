@@ -40,7 +40,7 @@ internal static class ViewColumnReferences
         CancellationToken cancellationToken)
     {
         var rewritten = new List<(Guid ViewId, ViewDefinition Definition)>();
-        foreach (var (viewId, name, definition) in await ReadDefinitionsAsync(connection, transaction, table, cancellationToken))
+        foreach (var (viewId, name, definition) in await ReadDefinitionsAsync(connection, transaction, table.ProjectId, table.LogicalName, isView: false, cancellationToken))
         {
             if (UsesForSomethingElse(definition, table.LogicalName, to))
             {
@@ -68,13 +68,15 @@ internal static class ViewColumnReferences
     }
 
     /// <summary>
-    /// The definition of every view of the project that reads <paramref name="table"/>, joined or as its base. The rows are
-    /// locked until the transaction ends.
+    /// The definition of every view of the project that reads the table called <paramref name="name"/> — or, when
+    /// <paramref name="isView"/>, the view — joined or as its base. The rows are locked until the transaction ends.
     /// </summary>
     public static async Task<List<(Guid ViewId, string Name, ViewDefinition Definition)>> ReadDefinitionsAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
-        TableMetadata table,
+        Guid projectId,
+        string name,
+        bool isView,
         CancellationToken cancellationToken)
     {
         var views = await connection.QueryAsync<(Guid ViewId, string Name, string Definition)>(new CommandDefinition(
@@ -84,18 +86,19 @@ internal static class ViewColumnReferences
             WHERE project_id = @ProjectId AND is_active = true
               AND (definition->>'BaseTable' = @Table
                    OR definition->'Joins' @> jsonb_build_array(jsonb_build_object('Table', @Table::text)))
+              AND COALESCE(definition->'Views' @> to_jsonb(@Table::text), false) = @IsView
             ORDER BY view_id
             FOR UPDATE
             """,
-            new { table.ProjectId, Table = table.LogicalName },
+            new { ProjectId = projectId, Table = name, IsView = isView },
             transaction,
             cancellationToken: cancellationToken));
 
         var read = new List<(Guid ViewId, string Name, ViewDefinition Definition)>();
-        foreach (var (viewId, name, json) in views)
+        foreach (var (viewId, reader, json) in views)
         {
             if (JsonSerializer.Deserialize<ViewDefinition>(json) is { } definition)
-                read.Add((viewId, name, definition));
+                read.Add((viewId, reader, definition));
         }
 
         return read;
@@ -139,7 +142,7 @@ internal static class ViewColumnReferences
         string change,
         CancellationToken cancellationToken)
     {
-        var views = await ReadersAsync(connection, table, column, cancellationToken);
+        var views = await ReadersAsync(connection, table.PhysicalName, column.PhysicalName, cancellationToken);
         return views.Count == 0
             ? null
             : new SchemaException(
@@ -150,12 +153,13 @@ internal static class ViewColumnReferences
     }
 
     /// <summary>
-    /// The views PostgreSQL's catalog has reading <paramref name="table"/> — or, given one, its <paramref name="column"/>.
+    /// The views PostgreSQL's catalog has reading the table or view <paramref name="relation"/> — or, given one, its
+    /// <paramref name="column"/> — by physical name.
     /// </summary>
     public static async Task<List<string>> ReadersAsync(
         NpgsqlConnection connection,
-        TableMetadata table,
-        ColumnMetadata? column,
+        string relation,
+        string? column,
         CancellationToken cancellationToken) =>
         (await connection.QueryAsync<string>(new CommandDefinition(
             """
@@ -173,11 +177,12 @@ internal static class ViewColumnReferences
                 ON stored.physical_name = reader.relname
                AND stored.is_active = true
             WHERE dependency.refclassid = 'pg_class'::regclass
-              AND dependency.refobjid = to_regclass(@Table)
+              AND dependency.refobjid = to_regclass(@Relation)
+              AND rule.ev_class <> dependency.refobjid
               AND (@Column::text IS NULL OR attribute.attname = @Column)
             ORDER BY 1
             """,
-            new { Table = DdlBuilder.QuoteIdentifier(table.PhysicalName), Column = column?.PhysicalName },
+            new { Relation = DdlBuilder.QuoteIdentifier(relation), Column = column },
             cancellationToken: cancellationToken))).AsList();
 
     /// <summary>
@@ -233,6 +238,7 @@ internal static class ViewColumnReferences
         ViewDefinition definition, Func<string, string> table, Func<string, string> reference, Func<string, string> expression) => new()
         {
             BaseTable = table(definition.BaseTable),
+            Views = [.. definition.Views.Select(table)],
             Joins = [.. definition.Joins.Select(j => new ViewJoinSpec
             {
                 Table = table(j.Table),

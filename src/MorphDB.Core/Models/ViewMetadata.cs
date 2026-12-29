@@ -70,15 +70,22 @@ public sealed record ViewMetadata
 /// <summary>
 /// Definition of a view's structure and query logic.
 /// </summary>
-public sealed class ViewDefinition
+public sealed record ViewDefinition
 {
     /// <summary>
-    /// Primary base table for the view.
+    /// What the view reads from: a table, or another view.
     /// </summary>
     public required string BaseTable { get; init; }
 
     /// <summary>
-    /// Additional tables joined to the base table.
+    /// The names among <see cref="BaseTable"/> and the joins' that stand for a view rather than a table. Written when the
+    /// view is stored, so a table given the same name later does not change what the view reads; what a request says here
+    /// is not read.
+    /// </summary>
+    public IReadOnlyList<string> Views { get; init; } = [];
+
+    /// <summary>
+    /// Additional tables, or views, joined to the base table.
     /// </summary>
     public IReadOnlyList<ViewJoinSpec> Joins { get; init; } = [];
 
@@ -119,12 +126,12 @@ public sealed class ViewDefinition
 public sealed class ViewJoinSpec
 {
     /// <summary>
-    /// Table to join.
+    /// Table, or view, to join.
     /// </summary>
     public required string Table { get; init; }
 
     /// <summary>
-    /// Alias for the joined table.
+    /// Alias for the joined table or view.
     /// </summary>
     public string? Alias { get; init; }
 

@@ -2411,7 +2411,7 @@ public sealed record CreateViewApiRequest
     public required string Name { get; init; }
 
     /// <summary>
-    /// Primary base table for the view.
+    /// The table, or the view, the view reads from.
     /// </summary>
     public required string BaseTable { get; init; }
 
@@ -2421,7 +2421,7 @@ public sealed record CreateViewApiRequest
     public IReadOnlyList<ViewColumnApiSpec> Columns { get; init; } = [];
 
     /// <summary>
-    /// Additional tables joined to the base table.
+    /// Additional tables or views joined to it.
     /// </summary>
     public IReadOnlyList<ViewJoinApiSpec>? Joins { get; init; }
 
@@ -2508,7 +2508,7 @@ public sealed record ViewColumnApiSpec
 public sealed record ViewJoinApiSpec
 {
     /// <summary>
-    /// Table to join.
+    /// Table, or view, to join.
     /// </summary>
     public required string Table { get; init; }
 

@@ -509,7 +509,7 @@ record, so a record the caller may not read, or that does not exist, has none. A
 
 ### Views
 
-A view is a stored query over a table, read like one.
+A view is a stored query over tables and other views, read like a table.
 
 ```yaml
 POST   /api/views                       # Create a view
@@ -573,6 +573,34 @@ A view follows a rename of a table it reads in the same way (a release before 0.
 it with `404 TABLE_NOT_FOUND`). The rename is refused with `400 TABLE_USED_BY_VIEW` when the view writes the table's name before a
 column and the new name contains a dot, or when the view already uses the new name for something else —
 the alias of another table it joins. Deleting a table a view reads is refused with `400 TABLE_HAS_DEPENDENTS`.
+
+**A view may read another view** (*Unreleased*; an earlier release answers `404 TABLE_NOT_FOUND`): `baseTable` and a
+join's `table` take a view's name as they take a table's. It is how a value already aggregated is read again — the average
+of order totals, a line's share of its order, the sums of two child tables side by side:
+
+```json
+{
+  "name": "customer_orders",
+  "baseTable": "order_totals",
+  "columns": [
+    { "source": "customer_id", "alias": "customer_id" },
+    { "source": "total", "alias": "average_order", "aggregation": "avg", "dataType": "decimal" }
+  ],
+  "groupBy": ["customer_id"]
+}
+```
+
+- Its columns are the ones that view names, by their `alias`; `_id` too is there only if the view gives it. A view that names
+  no columns has all of those of the view it reads.
+- Where a table and a view have one name, the name is the table's. A view keeps reading what it read when a table or a view
+  is given that name later.
+- Every table underneath is read through its policies as the caller, however many views are in between. A materialized
+  view cannot be read by a view (`400 VALIDATION_ERROR`) — no policy filters the copy —, but one may read plain views.
+- A view cannot be made to read itself, through others either: `400 VALIDATION_ERROR`, saying through which.
+- A change of a view that takes away, renames or retypes a column a view above reads is refused with
+  `400 COLUMN_USED_BY_VIEW`, naming the column and the views; columns may be added, moved, or removed when none reads them. A
+  rename of the view is followed by the views above, and refused with `400 VIEW_USED_BY_VIEW` where a table's would be.
+  Deleting a view another reads is refused with `400 VIEW_HAS_DEPENDENTS`.
 
 `GET /api/views/{name}/data` takes `select`, `orderBy`, `skip` and `take`, and the conditions of a row list: repeat
 `filter` for more than one, every condition applies. A column the view does not have is refused with `400`, and so is
@@ -1778,7 +1806,7 @@ start-up. Streamable HTTP, stateless.
 | `get_record` | One record by its `_id` — a record the caller's row-level rules hide is reported as not found |
 | `aggregate` | `count`, `countDistinct`, `sum`, `avg`, `min`, `max` over a table's rows — `aggregates` (`function`, `column`, `alias`), `groupBy`, `filter` (`column:op:value`, applied before grouping), `maxGroups` (capped at `MaxPageSize`) — as `POST /api/data/{table}/aggregate`, counted over the rows the caller may see |
 | `query_records` | One page of a table's rows — `select`, `filter` (`column:op:value`), `orderBy`, `search`, `page`, `pageSize` as on `GET /api/data/{table}` |
-| `describe_views` | The project's views — each one's name, base table and columns, and whether it is a materialized view (a stored copy) and when that copy was last refreshed |
+| `describe_views` | The project's views — each one's name, base table (or the view it is built over) and columns, and whether it is a materialized view (a stored copy) and when that copy was last refreshed |
 | `read_view` | One page of a view's rows — `select`, `filter` (`column:op:value`), `orderBy`, `page`, `pageSize` as on `GET /api/views/{name}/data`, read through the row-level rules of the tables the view reads. The result says whether the view is materialized and when it was last refreshed, so a stored copy is not taken for the live rows |
 
 There is no tool that writes. A page is capped at `MaxPageSize`; `hasNext` says whether more follow. `query_records`
@@ -2164,7 +2192,9 @@ both.
 | 400 | `COLUMN_USED_BY_CHECK` | Deleting a column another column's CHECK reads, or renaming a column a CHECK reads to a name the CHECK grammar cannot read as a field (one with a space, `null`, a number, a keyword) — the answer names the CHECK and its column; change or clear the CHECK first, or choose another name |
 | 400 | `COLUMN_USED_BY_WEBHOOK` | Deleting a column a webhook `filter` names, or renaming such a column to a name the filter already has as another key — the answer names the webhook; change its filter or delete it first |
 | 400 | `COLUMN_USED_BY_FORMULA` | Deleting a column a formula column of the table names — the answer names the formula column and its formula; change or delete it first |
-| 400 | `COLUMN_USED_BY_VIEW` | Deleting or retyping a column a view reads, or renaming a column to a name a view that names it cannot take or already uses for something else — the answer names the view; change or delete it first, or choose another name |
+| 400 | `VIEW_HAS_DEPENDENTS` | Deleting a view another view reads — the answer names them; change or delete them first |
+| 400 | `VIEW_USED_BY_VIEW` | Renaming a view to a name a view that reads it cannot write before a column (it contains a dot) or already uses for something else — the answer names the view; change it first, or choose another name |
+| 400 | `COLUMN_USED_BY_VIEW` | Deleting or retyping a column a view reads — of a table, or of a view by a change of that view —, or renaming a column to a name a view that names it cannot take or already uses for something else — the answer names the view; change or delete it first, or choose another name |
 | 400 | `COLUMN_USED_BY_LOOKUP` | Deleting a column a lookup needs, or renaming one a lookup orders by to a name with a space or a comma — the answer names the lookup column and its table; delete it first, or choose another name |
 | 400 | `COLUMN_USED_BY_ROLLUP` | The same for a rollup, and renaming the column it summarises to `*` |
 | 400 | `COLUMN_USED_BY_RELATION` | Deleting a column a relation points at, or an end of a many-to-many relation, or making a column no longer unique while a relation's foreign key points at it — the answer names the relation; delete it first |

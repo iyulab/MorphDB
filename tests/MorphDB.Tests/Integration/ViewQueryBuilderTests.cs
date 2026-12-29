@@ -53,7 +53,7 @@ public class ViewQueryBuilderTests
     public async Task BuildSelectStatementAsync_JoinConditionAndExpression_ProduceRunnableTranslatedSql()
     {
         var projectId = Guid.NewGuid();
-        var viewBuilder = new ViewQueryBuilder(new MetadataRepository(_fixture.Connections), projectId);
+        var viewBuilder = new ViewQueryBuilder(new MetadataRepository(_fixture.Connections), new ViewMetadataRepository(_fixture.Connections), projectId);
 
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var customersTable = await _schemaManager.CreateTableAsync(new CreateTableRequest
@@ -132,7 +132,7 @@ public class ViewQueryBuilderTests
     public async Task BuildSelectStatementAsync_ExpressionAcrossJoinedTables_ComputesPerRowDeltaAndLeavesUnmatchedRowsNull(bool quoted)
     {
         var projectId = Guid.NewGuid();
-        var viewBuilder = new ViewQueryBuilder(new MetadataRepository(_fixture.Connections), projectId);
+        var viewBuilder = new ViewQueryBuilder(new MetadataRepository(_fixture.Connections), new ViewMetadataRepository(_fixture.Connections), projectId);
 
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var dispatches = await _schemaManager.CreateTableAsync(new CreateTableRequest

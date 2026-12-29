@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A view can read another view: `baseTable` and a join's `table` take a view's name. A value already aggregated can be read
+  again — the average or the largest of sums, a row's share of a total, two child tables added up side by side — which was
+  `404 TABLE_NOT_FOUND`. Every table underneath is read through its row-level security policies as the caller. A
+  materialized view cannot be read by a view; a materialized view can read plain ones.
+- `400 VIEW_HAS_DEPENDENTS` (deleting a view another reads) and `400 VIEW_USED_BY_VIEW` (renaming one to a name its reader
+  already uses). `400 COLUMN_USED_BY_VIEW` also answers a change of a view that takes a column a view above reads.
+
+### Changed
+
+- For code that uses the `MorphDB.Npgsql` package directly: `ViewQueryBuilder` takes the view repository, and
+  `ViewDefinition` is a record with a `Views` member the service writes.
+
 ## 0.46.1
 
 A fix release: a parent and its children are saved together whatever types their columns are, and a view can read one table
