@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using MorphDB.Core.Models;
 using MorphDB.Service.Models.Api;
 using MorphDB.Tests.Fixtures;
@@ -294,52 +295,103 @@ public class TransactionApiTests
 
     #region Cross-Entity Transaction Tests
 
+    /// <summary>
+    /// A parent and the children that point at it are saved together, whatever their columns hold: a date, a time or an
+    /// id is written as text in JSON, here as in a row written by itself.
+    /// </summary>
     [Fact]
     public async Task Transaction_WithRefResolution_ShouldLinkRecords()
     {
-        // Arrange
-        var parentTable = await SetupRowStateTableAsync("_parent");
-        var childTable = await SetupRowStateTableAsync("_child");
-
-        var transactionRequest = new TransactionApiRequest
+        var ct = TestContext.Current.CancellationToken;
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var parents = $"txn_parent_{suffix}";
+        var children = $"txn_child_{suffix}";
+        CreateColumnApiRequest[] typed =
+        [
+            new() { Name = "day", Type = "date", Nullable = true },
+            new() { Name = "at", Type = "datetime", Nullable = true },
+            new() { Name = "hour", Type = "time", Nullable = true },
+            new() { Name = "other", Type = "uuid", Nullable = true },
+            new() { Name = "price", Type = "decimal", Nullable = true },
+            new() { Name = "note", Type = "text", Nullable = true },
+            new() { Name = "extra", Type = "json", Nullable = true },
+        ];
+        foreach (var (name, columns) in new[] { (parents, typed), (children, [new() { Name = "parent_id", Type = "uuid" }, .. typed]) })
         {
-            Operations =
-            [
-                new TransactionOperationApiRequest
-                {
-                    Method = "INSERT",
-                    Table = parentTable,
-                    Ref = "parent1",
-                    Data = new Dictionary<string, object?>
-                    {
-                        ["name"] = "Parent Record",
-                        ["email"] = "parent@test.com",
-                        ["score"] = 100
-                    }
-                },
-                new TransactionOperationApiRequest
-                {
-                    Method = "INSERT",
-                    Table = childTable,
-                    Data = new Dictionary<string, object?>
-                    {
-                        ["name"] = "Child Record",
-                        ["email"] = "child@test.com",
-                        ["score"] = 50
-                    }
-                }
-            ]
+            var created = await _client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest { Name = name, Columns = columns }, ct);
+            created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync(ct));
+        }
+
+        var other = Guid.NewGuid();
+        Dictionary<string, object?> Row(string note) => new()
+        {
+            ["day"] = "2026-12-28",
+            ["at"] = "2026-12-28T09:30:00Z",
+            ["hour"] = "09:30:00",
+            ["other"] = other,
+            ["price"] = 12.5m,
+            ["note"] = note,
+            ["extra"] = new { said = "$5 off", when = "2026-12-28" },
         };
+        var child = Row("$5 off");
+        child["parent_id"] = "$parent1._id";
 
-        // Act
-        var response = await _client.PostAsJsonAsync("/api/batch/transaction", transactionRequest, TestContext.Current.CancellationToken);
+        var response = await _client.PostAsJsonAsync("/api/batch/transaction", new
+        {
+            operations = new object[]
+            {
+                new { method = "INSERT", table = parents, @ref = "parent1", data = Row("parent") },
+                new { method = "INSERT", table = children, data = child },
+                new { method = "UPDATE", table = parents, id = "$parent1._id", data = new Dictionary<string, object?> { ["day"] = "2026-12-29" } },
+            },
+        }, ct);
 
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var result = await response.Content.ReadFromJsonAsync<TransactionApiResponse>(TestContext.Current.CancellationToken);
-        result!.Success.Should().BeTrue();
-        result.Results.Should().HaveCount(2);
-        result.Results.Should().AllSatisfy(r => r.Success.Should().BeTrue());
+        var text = await response.Content.ReadAsStringAsync(ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        var result = JsonSerializer.Deserialize<TransactionApiResponse>(text, JsonSerializerOptions.Web)!;
+        result.Success.Should().BeTrue(text);
+
+        async Task<JsonElement> OnlyRowAsync(string table) =>
+            (await _client.GetFromJsonAsync<JsonElement>($"/api/data/{table}", ct)).GetProperty("data")[0].GetProperty("data");
+        var parent = await OnlyRowAsync(parents);
+        var stored = await OnlyRowAsync(children);
+        stored.GetProperty("parent_id").GetString().Should().Be(parent.GetProperty("_id").GetString());
+        stored.GetProperty("other").GetGuid().Should().Be(other);
+        stored.GetProperty("day").GetString().Should().StartWith("2026-12-28");
+        stored.GetProperty("note").GetString().Should().Be("$5 off", "text that is no reference is text");
+        stored.GetProperty("extra").ToString().Should().Contain("$5 off");
+        parent.GetProperty("day").GetString().Should().StartWith("2026-12-29");
+
+        // The same, written by itself, stores the same.
+        child["parent_id"] = parent.GetProperty("_id").GetString();
+        var alone = await _client.PostAsJsonAsync($"/api/data/{children}", child, ct);
+        alone.StatusCode.Should().Be(HttpStatusCode.Created, await alone.Content.ReadAsStringAsync(ct));
+        var both = (await _client.GetFromJsonAsync<JsonElement>($"/api/data/{children}", ct)).GetProperty("data").EnumerateArray()
+            .Select(r => r.GetProperty("data")).ToList();
+        foreach (var column in child.Keys)
+            both[0].GetProperty(column).ToString().Should().Be(both[1].GetProperty(column).ToString(), column);
+    }
+
+    /// <summary>A value its column cannot hold is still refused, and nothing is written.</summary>
+    [Fact]
+    public async Task Transaction_WithAValueItsColumnCannotHold_IsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var table = $"txn_typed_{Guid.NewGuid():N}"[..20];
+        var created = await _client.PostAsJsonAsync("/api/schema/tables", new CreateTableApiRequest
+        {
+            Name = table,
+            Columns = [new CreateColumnApiRequest { Name = "day", Type = "date", Nullable = true }],
+        }, ct);
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        var response = await _client.PostAsJsonAsync("/api/batch/transaction", new
+        {
+            operations = new[] { new { method = "INSERT", table, data = new Dictionary<string, object?> { ["day"] = "$nobody._id" } } },
+        }, ct);
+
+        (await response.Content.ReadAsStringAsync(ct)).Should().Contain("TYPE_MISMATCH");
+        (await _client.GetFromJsonAsync<JsonElement>($"/api/data/{table}", ct)).GetProperty("data").GetArrayLength().Should().Be(0);
     }
 
     [Fact]

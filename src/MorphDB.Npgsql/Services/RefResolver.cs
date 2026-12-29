@@ -91,17 +91,18 @@ public sealed partial class RefResolver : IRefResolver
     }
 
     /// <summary>
-    /// Resolves values within a JsonElement.
+    /// Resolves values within a JsonElement. A string that is no reference stays the JSON it is: what a date, a
+    /// time or an id is written as, its column reads -- as it does when the row is written by itself.
     /// </summary>
     private object? ResolveJsonElement(JsonElement element)
     {
         return element.ValueKind switch
         {
             JsonValueKind.String when element.GetString() is { } str && str.StartsWith('$')
-                => Resolve(str) ?? str,
+                => Resolve(str) ?? element.Clone(),
             JsonValueKind.Object => ResolveJsonObject(element),
             JsonValueKind.Array => element.EnumerateArray().Select(e => ResolveJsonElement(e)).ToList(),
-            JsonValueKind.String => element.GetString(),
+            JsonValueKind.String => element.Clone(),
             JsonValueKind.Number => Number(element),
             JsonValueKind.True => true,
             JsonValueKind.False => false,

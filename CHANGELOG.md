@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- `POST /api/batch/transaction` refused a date, a time, a date and time or an id written as text — as JSON writes them, and as the
+  other doors take them — with `400 TYPE_MISMATCH`, so a parent and its children could not be saved together when a column held
+  one. It takes them.
 - A view column's `aggregation` the service does not know was dropped, and the view answered its rows unaggregated. It is
   refused with `400 INVALID_ARGUMENT`, naming the ones there are.
 - `DELETE /api/security/policies/{policyId}` answered `204` for a policy the project does not have. It answers `404`, as
