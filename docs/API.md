@@ -2,9 +2,9 @@
 
 > **This document describes `main`, which is ahead of what you can run.** Anything here the
 > published image does not serve yet carries a **Since x.y.z** marker naming the release that will
-> bring it. Everything else is in the published version, **0.46.1** — the one the README pins.
+> bring it. Everything else is in the published version, **0.47.0** — the one the README pins.
 > To read the reference for a release rather than for `main`, open this file at its tag:
-> `docs/API.md` at `v0.46.1`.
+> `docs/API.md` at `v0.47.0`.
 >
 > The marker is one-directional by nature: it can say that a documented behaviour is unreleased,
 > and no check can find a behaviour someone forgot to mark. What is held is that a marker names a
@@ -574,7 +574,7 @@ it with `404 TABLE_NOT_FOUND`). The rename is refused with `400 TABLE_USED_BY_VI
 column and the new name contains a dot, or when the view already uses the new name for something else —
 the alias of another table it joins. Deleting a table a view reads is refused with `400 TABLE_HAS_DEPENDENTS`.
 
-**A view may read another view** (*Unreleased*; an earlier release answers `404 TABLE_NOT_FOUND`): `baseTable` and a
+**A view may read another view** (*Since 0.47.0*; an earlier release answers `404 TABLE_NOT_FOUND`): `baseTable` and a
 join's `table` take a view's name as they take a table's. It is how a value already aggregated is read again — the average
 of order totals, a line's share of its order, the sums of two child tables side by side:
 

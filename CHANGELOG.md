@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.47.0
+
+A view can read another view, so a value already aggregated can be read again. A `0.46.x` client works with `0.47.0`, and nothing
+changes for a view over tables.
 
 ### Added
 
