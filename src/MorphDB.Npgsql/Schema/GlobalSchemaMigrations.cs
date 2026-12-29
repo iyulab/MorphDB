@@ -168,9 +168,9 @@ public static class GlobalSchemaMigrations
         -- partial index over is_active = true, but CREATE TABLE IF NOT EXISTS cannot remove what the
         -- old shape already built, so the constraints are dropped here first.
         --
-        -- Scoped to the five soft-deleted tables by name on purpose. _morph_projects (slug,
-        -- schemas) is unique for reasons unrelated to liveness, so its constraints are left
-        -- standing. Idempotent: a second run selects nothing, because the constraints are gone.
+        -- Scoped to the five soft-deleted tables by name on purpose. _morph_projects is handled
+        -- below: its schema names stay unique across deleted projects too, and only its slug is
+        -- released. Idempotent: a second run selects nothing, because the constraints are gone.
         DO $$
         DECLARE
             target RECORD;
@@ -194,6 +194,11 @@ public static class GlobalSchemaMigrations
                     target.table_name, target.constraint_name);
             END LOOP;
         END $$;
+
+        -- Deleting a project sets its status, and a table-wide unique slug counted the deleted row:
+        -- the slug read as available and the insert then failed. The canonical DDL makes it unique
+        -- among projects that are not deleted.
+        ALTER TABLE IF EXISTS morphdb._morph_projects DROP CONSTRAINT IF EXISTS _morph_projects_slug_key;
         """;
 
     /// <summary>

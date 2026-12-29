@@ -105,6 +105,32 @@ public class ProjectIdSelectionTests
         (await again.Content.ReadFromJsonAsync<ErrorResponse>(TestContext.Current.CancellationToken))!.Code.Should().Be("DUPLICATE_PROJECT_ID");
     }
 
+    /// <summary>A deleted project keeps its id and gives up its name: another may take it, and only one at a time.</summary>
+    [Fact]
+    public async Task A_deleted_project_gives_up_its_slug()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var name = $"reused {Guid.NewGuid():N}";
+        Task<HttpResponseMessage> Create(Guid id) => _client.PostAsJsonAsync("/api/projects", new { projectId = id, name }, ct);
+
+        for (var round = 0; round < 3; round++)
+        {
+            var id = Guid.NewGuid();
+            var created = await Create(id);
+            created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync(ct));
+
+            var taken = await Create(Guid.NewGuid());
+            taken.StatusCode.Should().Be(HttpStatusCode.Conflict, "a project that is there holds its slug");
+            (await taken.Content.ReadFromJsonAsync<ErrorResponse>(ct))!.Code.Should().Be("DUPLICATE_SLUG");
+
+            (await _client.DeleteAsync($"/api/projects/{id}", ct)).EnsureSuccessStatusCode();
+        }
+
+        var raced = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Create(Guid.NewGuid())));
+        raced.Count(r => r.StatusCode == HttpStatusCode.Created).Should().Be(1);
+        raced.Count(r => r.StatusCode == HttpStatusCode.Conflict).Should().Be(3, "a race for a slug is answered like any other");
+    }
+
     /// <summary>
     /// The availability check is a check-then-insert, so concurrent callers can both pass it and one
     /// of them meets the primary key instead. Answering that one differently would make the contract

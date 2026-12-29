@@ -18,6 +18,9 @@ public sealed partial class ProjectRepository : IProjectRepository
     private readonly ISchemaNameResolver _schemaNameResolver;
     private const string ProjectsTable = "morphdb._morph_projects";
 
+    /// <summary>What keeps a slug to one project that is not deleted.</summary>
+    private const string SlugIndex = "idx_morph_projects_slug_live";
+
     // Recorded names never change and a project's row is never removed (DeleteAsync sets a status),
     // so an entry, once read, stays true for the life of the database — nothing to invalidate.
     private readonly ConcurrentDictionary<Guid, SchemaNames> _schemaNames = new();
@@ -106,6 +109,11 @@ public sealed partial class ProjectRepository : IProjectRepository
             // names as well, and answering "that id is taken" to a slug collision would name the
             // wrong field as the one to change.
             throw new DuplicateProjectIdException(projectId);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && ex.ConstraintName == SlugIndex)
+        {
+            // The same race for a slug.
+            throw new DuplicateSlugException(slug);
         }
     }
 

@@ -9,6 +9,9 @@
   one. It takes them.
 - Deleting a row that is still referenced through a relation with `onDelete: restrict` answered `500` on PostgreSQL 18 and
   later. It answers `409 ROW_REFERENCED`, as on earlier ones.
+- Creating a project under the slug of a deleted one answered `500`. A deleted project gives up its slug, and its id stays
+  taken; two requests racing for one slug are answered `201` and `409 DUPLICATE_SLUG`. A database made by an earlier version
+  is brought forward at start.
 - A view column's `aggregation` the service does not know was dropped, and the view answered its rows unaggregated. It is
   refused with `400 INVALID_ARGUMENT`, naming the ones there are.
 - `DELETE /api/security/policies/{policyId}` answered `204` for a policy the project does not have. It answers `404`, as

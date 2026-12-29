@@ -860,7 +860,7 @@ public static class DdlBuilder
             CREATE TABLE IF NOT EXISTS morphdb._morph_projects (
                 project_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                 name VARCHAR(100) NOT NULL,
-                slug VARCHAR(100) NOT NULL UNIQUE,
+                slug VARCHAR(100) NOT NULL,
                 system_schema VARCHAR(63) NOT NULL UNIQUE,
                 data_schema VARCHAR(63) NOT NULL UNIQUE,
                 settings JSONB,
@@ -955,6 +955,7 @@ public static class DdlBuilder
             CREATE INDEX IF NOT EXISTS idx_morph_export_jobs_expires ON morphdb._morph_export_jobs(expires_at) WHERE expires_at IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_morph_projects_status ON morphdb._morph_projects(status);
             CREATE INDEX IF NOT EXISTS idx_morph_projects_slug ON morphdb._morph_projects(slug);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_morph_projects_slug_live ON morphdb._morph_projects(slug) WHERE status <> 6; -- 6: Deleted
             CREATE INDEX IF NOT EXISTS idx_security_policies_project_table ON morphdb._morph_security_policies(project_id, table_id) WHERE is_active = true;
             CREATE INDEX IF NOT EXISTS idx_morph_views_project ON morphdb._morph_views(project_id);
             CREATE INDEX IF NOT EXISTS idx_morph_view_columns_view ON morphdb._morph_view_columns(view_id);

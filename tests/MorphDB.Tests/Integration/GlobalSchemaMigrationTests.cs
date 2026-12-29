@@ -241,6 +241,28 @@ public class GlobalSchemaMigrationTests
             """);
     }
 
+    /// <summary>A database of an older version releases the slug of a deleted project too, and still keeps one to one project.</summary>
+    [Fact]
+    public async Task Bootstrapping_releases_the_slug_of_a_deleted_project()
+    {
+        await using var db = await CleanDatabase.EmptyAsync("morphdb_legacy_slug");
+        await db.ExecuteAsync(LegacyControlPlane);
+        await db.ExecuteAsync("""
+            INSERT INTO morphdb._morph_projects (name, slug, system_schema, data_schema, status) VALUES ('A', 'a', 'p_1_sys', 'p_1_dat', 6);
+            """);
+
+        await EnsureGlobalSchemaAsync(db);
+        await EnsureGlobalSchemaAsync(db);
+
+        await db.ExecuteAsync("""
+            INSERT INTO morphdb._morph_projects (name, slug, system_schema, data_schema, status) VALUES ('A', 'a', 'p_2_sys', 'p_2_dat', 1);
+            """);
+        var again = () => db.ExecuteAsync("""
+            INSERT INTO morphdb._morph_projects (name, slug, system_schema, data_schema, status) VALUES ('A', 'a', 'p_3_sys', 'p_3_dat', 1);
+            """);
+        (await again.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);
+    }
+
     /// <summary>
     /// API keys went with the authentication machinery. A database that booted an older version
     /// still carries the table; the canonical DDL cannot remove what it no longer creates, so the
