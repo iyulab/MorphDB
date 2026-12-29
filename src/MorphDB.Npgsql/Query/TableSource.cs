@@ -79,6 +79,30 @@ internal sealed class TableSource
     }
 
     /// <summary>
+    /// Runs a statement that reads this source. A row a formula column has no value for is refused naming the column:
+    /// PostgreSQL says only that some value divided by zero.
+    /// </summary>
+    public async Task<T> ReadAsync<T>(ScopedConnection lease, Func<NpgsqlConnection, NpgsqlTransaction?, Task<T>> statement)
+    {
+        try
+        {
+            return await lease.RunAsync(statement).ConfigureAwait(false);
+        }
+        catch (PostgresException undefined) when (UndefinedReason(undefined) is { } reason && FormulaSql.ThatCanFail(_table) is { Count: > 0 } columns)
+        {
+            throw new FormulaUndefinedException(columns, reason, undefined);
+        }
+    }
+
+    private static string? UndefinedReason(PostgresException pg) => pg.SqlState switch
+    {
+        PostgresErrorCodes.DivisionByZero => "division by zero",
+        PostgresErrorCodes.InvalidArgumentForLogarithm => "the logarithm of a number that is not positive",
+        PostgresErrorCodes.InvalidArgumentForPowerFunction => "a power or square root outside its domain",
+        _ => null,
+    };
+
+    /// <summary>
     /// The SqlKata column path (<c>name.column</c>) for a declared or system column, stored or
     /// derived. A name the table does not declare is the caller's mistake.
     /// </summary>

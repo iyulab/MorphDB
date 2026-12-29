@@ -47,7 +47,13 @@ public class DataExceptionContractTests
         }, Ct)).StatusCode.Should().Be(HttpStatusCode.Created);
 
         // One row whose divisor is zero: the answer says so, as a data error and not as the service failing.
-        await AssertDataExceptionAsync(await _client.GetAsync($"/api/data/{table}", Ct));
+        var response = await _client.GetAsync($"/api/data/{table}", Ct);
+        await AssertDataExceptionAsync(response);
+
+        // And which column it is, in the message and under details: a table may have several.
+        var body = JsonElement.Parse(await response.Content.ReadAsStringAsync(Ct));
+        body.GetProperty("message").GetString().Should().Contain("'ratio'");
+        body.GetProperty("details").GetProperty("ratio")[0].GetString().Should().Be("division by zero");
     }
 
     private static async Task AssertDataExceptionAsync(HttpResponseMessage response)

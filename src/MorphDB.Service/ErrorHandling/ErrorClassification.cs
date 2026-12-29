@@ -27,9 +27,12 @@ internal static class ErrorClassification
                 : status >= StatusCodes.Status500InternalServerError ? "An unexpected error occurred"
                 : exception is PostgresException pg ? DataErrorMessage(pg)
                 : exception.Message,
-            Details = exception is ValidationException { Field: { } field, Reason: { } reason }
-                ? new Dictionary<string, string[]> { [field] = [reason] }
-                : null,
+            Details = exception switch
+            {
+                ValidationException { Field: { } field, Reason: { } reason } => new Dictionary<string, string[]> { [field] = [reason] },
+                FormulaUndefinedException { Columns: [var column] } undefined => new Dictionary<string, string[]> { [column] = [undefined.Reason] },
+                _ => null,
+            },
         });
     }
 
@@ -79,6 +82,7 @@ internal static class ErrorClassification
             System.Collections.Generic.KeyNotFoundException => (StatusCodes.Status404NotFound, "NotFound", "TABLE_NOT_FOUND"),
             MorphDB.Core.Exceptions.SchemaException se => (StatusCodes.Status400BadRequest, "SchemaError", se.ErrorCode),
             ArgumentException => (StatusCodes.Status400BadRequest, "BadRequest", "INVALID_ARGUMENT"),
+            FormulaUndefinedException f => (StatusCodes.Status400BadRequest, "DataError", f.ErrorCode),
             // A data exception (SQLSTATE class 22) that escaped a request was raised by a value the
             // database computed -- a formula column or a view expression dividing by zero for a row, a
             // number out of range -- never by a fault of this service. It is said as such, once, here, so

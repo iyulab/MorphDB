@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `onUndefined` on a formula column: `null` leaves the value empty on a row an operation of the formula has no result for (a
+  division by zero, the logarithm of zero), so that one row no longer refuses every read of the table. The default, `fail`,
+  is what a formula column did before.
+- The `400 DATA_EXCEPTION` a read answers for such a row names, in its message and in `details`, the formula columns that can have
+  raised it.
+
+### Changed
+
+- **`/` in a formula that returns `decimal` keeps the fraction of two integers**: `7 / 2` is `3.5`, and was `3`. A formula that
+  returns `integer` or `biginteger` divides as before. To keep the whole number in a decimal column, write `FLOOR({a} / {b})`.
+- **Everything is read and computed in UTC.** The service's connections took their time zone from the database server or role,
+  so on a server in another zone an instant written without an offset was stored as another instant than a filter reads it
+  as, and a formula's `HOUR` or `TODAY` followed the server. Instants stored earlier are not touched: where the server or
+  role is not in UTC, rows written without an offset hold the instant they were stored as.
+- A batch insert into a table with a unique column no longer asks the database about each row first; a refused batch is
+  answered as before, naming the row and the value.
+- For code that uses the `MorphDB.Npgsql` package directly: `WritePipeline` takes the connection factory, `CheckValidator`
+  takes nothing, and `FormulaColumnConfig` is a record.
+
+### Fixed
+
+- A CHECK over two columns could be broken by two requests that each changed one of them at the same moment. Each was judged
+  against a row read before the write, both were accepted, and the row was left breaking the CHECK. One of them is now
+  refused, on every door. Rows left so by an earlier version are kept until they are corrected; a change of either column is
+  refused until the row holds.
+- A default of a `date` or `datetime` column was read in the zone and culture of the machine the service runs on, and so was
+  a `date` or `time` value written with an offset: `2026-12-29T20:00:00Z` could be stored as the 30th.
+- `GET /api/views/{name}/stale` could answer that a materialized view is fresh right after a view or table it reads was
+  changed, when the clock of the service runs ahead of the database's.
+- An update or a soft delete by filter took `_updated_at` and `_deleted_at` from the database's clock and every other write takes them
+  from the service's, so a row's `_updated_at` could move back when the two differ. They are of one clock.
+- GraphQL mutations read a value's type from the shape of its text, before the column was known. A `time` column took no
+  value; a text shaped like a date or an id was stored as another text (`2026-12-29T00:00:00Z` as `2026-12-29 00:00:00+00`, an
+  id in lower case), and a date without a time could answer an execution error; a JSON object or list was stored as a JSON
+  string holding its text. The column decides, as on the other doors. Values stored so by an earlier version stay as they
+  are.
+
 ## 0.47.0
 
 A view can read another view, so a value already aggregated can be read again. A `0.46.x` client works with `0.47.0`, and nothing

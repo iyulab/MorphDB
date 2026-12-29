@@ -20,7 +20,7 @@ public sealed class PostgresFormulaResolver : IFormulaResolver
         // computed value that silently is not computed is indistinguishable from a real NULL.
         var expressions = formulaColumns.ToDictionary(
             f => f.ColumnName,
-            f => FormulaSql.Translate(f.Config.Formula, f.ColumnName, sourceTable.Columns),
+            f => FormulaSql.Translate(f.Config, f.ColumnName, sourceTable.Columns),
             StringComparer.Ordinal);
 
         return Task.FromResult(new FormulaQueryExpansion { Expressions = expressions });

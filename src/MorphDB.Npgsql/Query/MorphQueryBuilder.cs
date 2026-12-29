@@ -366,7 +366,7 @@ internal sealed class MorphQuery : IMorphQuery
         var (sql, parameters) = await CompileQueryAsync(cancellationToken);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-        var results = await lease.RunAsync((db, tx) => db.QueryAsync<dynamic>(
+        var results = await (await GetSourceAsync(cancellationToken)).ReadAsync(lease, (db, tx) => db.QueryAsync<dynamic>(
             new CommandDefinition(sql, parameters, cancellationToken: cancellationToken)));
 
         var table = await GetTableMetadataAsync(cancellationToken);
@@ -395,7 +395,7 @@ internal sealed class MorphQuery : IMorphQuery
         var compiled = _compiler.Compile(countQuery);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-        var result = await lease.RunAsync((db, tx) => db.ExecuteScalarAsync<long>(
+        var result = await (await GetSourceAsync(cancellationToken)).ReadAsync(lease, (db, tx) => db.ExecuteScalarAsync<long>(
             new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken)));
 
         return result;
@@ -411,7 +411,7 @@ internal sealed class MorphQuery : IMorphQuery
         var compiled = _compiler.Compile(sumQuery);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-        var result = await lease.RunAsync((db, tx) => db.ExecuteScalarAsync<decimal?>(
+        var result = await (await GetSourceAsync(cancellationToken)).ReadAsync(lease, (db, tx) => db.ExecuteScalarAsync<decimal?>(
             new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken)));
 
         return result;
@@ -427,7 +427,7 @@ internal sealed class MorphQuery : IMorphQuery
         var compiled = _compiler.Compile(avgQuery);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-        var result = await lease.RunAsync((db, tx) => db.ExecuteScalarAsync<decimal?>(
+        var result = await (await GetSourceAsync(cancellationToken)).ReadAsync(lease, (db, tx) => db.ExecuteScalarAsync<decimal?>(
             new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken)));
 
         return result;
@@ -443,7 +443,7 @@ internal sealed class MorphQuery : IMorphQuery
         var compiled = _compiler.Compile(minQuery);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-        var result = await lease.RunAsync((db, tx) => db.ExecuteScalarAsync<T?>(
+        var result = await (await GetSourceAsync(cancellationToken)).ReadAsync(lease, (db, tx) => db.ExecuteScalarAsync<T?>(
             new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken)));
 
         return result;
@@ -459,7 +459,7 @@ internal sealed class MorphQuery : IMorphQuery
         var compiled = _compiler.Compile(maxQuery);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-        var result = await lease.RunAsync((db, tx) => db.ExecuteScalarAsync<T?>(
+        var result = await (await GetSourceAsync(cancellationToken)).ReadAsync(lease, (db, tx) => db.ExecuteScalarAsync<T?>(
             new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken)));
 
         return result;

@@ -75,7 +75,7 @@ public sealed class PostgresAggregationService : IAggregationService
         var compiled = _compiler.Compile(query);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-        var results = await lease.RunAsync((db, tx) => db.QueryAsync<dynamic>(
+        var results = await source.ReadAsync(lease, (db, tx) => db.QueryAsync<dynamic>(
             new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken)));
 
         // Map results to logical names
@@ -455,7 +455,7 @@ public sealed class PostgresAggregationService : IAggregationService
         var compiled = _compiler.Compile(countQuery);
 
         await using var lease = await _connections.LeaseAsync(cancellationToken);
-        return await lease.RunAsync((db, tx) => db.ExecuteScalarAsync<long>(
+        return await source.ReadAsync(lease, (db, tx) => db.ExecuteScalarAsync<long>(
             new CommandDefinition(compiled.Sql, compiled.NamedBindings, cancellationToken: cancellationToken)));
     }
 

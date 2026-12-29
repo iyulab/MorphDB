@@ -268,6 +268,34 @@ public class RowReferencedException : MorphDbException
 }
 
 /// <summary>
+/// Thrown when a read meets a row a formula column has no value for — a division by zero, the logarithm of a number
+/// that is not positive — and the column is declared to refuse it (<see cref="Models.FormulaUndefined.Fail"/>).
+/// </summary>
+public class FormulaUndefinedException : MorphDbException
+{
+    /// <param name="columns">The formula columns of the table that can raise it.</param>
+    /// <param name="reason">What kind of operation had no result.</param>
+    /// <param name="innerException">What the database raised.</param>
+    public FormulaUndefinedException(IReadOnlyList<string> columns, string reason, Exception innerException)
+        : base(
+            "DATA_EXCEPTION",
+            (columns.Count == 1 ? $"The formula column '{columns[0]}'" : $"One of the formula columns {string.Join(", ", columns.Select(c => $"'{c}'"))}")
+                + $" has no value for a row this read meets: {reason}. Correct the row, leave the column out of the read, "
+                + "or declare the column with \"onUndefined\": \"null\".",
+            innerException)
+    {
+        Columns = columns;
+        Reason = reason;
+    }
+
+    /// <summary>The formula columns that can have raised it.</summary>
+    public IReadOnlyList<string> Columns { get; }
+
+    /// <summary>What kind of operation had no result.</summary>
+    public string Reason { get; }
+}
+
+/// <summary>
 /// Thrown when input validation fails.
 /// </summary>
 public class ValidationException : MorphDbException

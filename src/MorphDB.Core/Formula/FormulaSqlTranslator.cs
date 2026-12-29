@@ -10,14 +10,28 @@ public sealed class FormulaSqlTranslator
 {
     private readonly IReadOnlyDictionary<string, string> _columnMappings;
     private readonly List<string> _errors = [];
+    private readonly bool _exactDivision;
+    private readonly bool _nullWhenUndefined;
+
+    // Inside an argument PostgreSQL takes as an integer (a position, a length, a number of digits).
+    private bool _inIntegerArgument;
 
     /// <summary>
     /// Creates a translator with column logical-to-physical mappings.
     /// </summary>
     /// <param name="columnMappings">Map of logical column names to physical column names.</param>
-    public FormulaSqlTranslator(IReadOnlyDictionary<string, string> columnMappings)
+    /// <param name="exactDivision">
+    /// Whether <c>/</c> keeps the fraction when both sides are integers. PostgreSQL drops it (<c>7 / 2</c> is <c>3</c>).
+    /// </param>
+    /// <param name="nullWhenUndefined">
+    /// Whether an operation that has no result for its operands — a division by zero, the logarithm or square root of a
+    /// number outside its domain, such a power — is null rather than an error of the statement.
+    /// </param>
+    public FormulaSqlTranslator(IReadOnlyDictionary<string, string> columnMappings, bool exactDivision = false, bool nullWhenUndefined = false)
     {
         _columnMappings = columnMappings;
+        _exactDivision = exactDivision;
+        _nullWhenUndefined = nullWhenUndefined;
     }
 
     /// <summary>
@@ -83,6 +97,15 @@ public sealed class FormulaSqlTranslator
             return $"CONCAT({left}, {right})";
         }
 
+        if (op == "/")
+        {
+            // The divisor is made numeric, not the dividend: an interval or a double divided by a numeric keeps its type.
+            if (_exactDivision && !_inIntegerArgument)
+                right = $"({right} * 1::numeric)";
+            if (_nullWhenUndefined)
+                right = $"NULLIF({right}, 0)";
+        }
+
         return $"({left} {op} {right})";
     }
 
@@ -99,9 +122,29 @@ public sealed class FormulaSqlTranslator
 
     private string TranslateFunction(FunctionCallNode node, string? tableAlias)
     {
-        var args = node.Arguments.Select(a => TranslateNode(a, tableAlias)).ToList();
-        return TranslateFunctionCall(node.FunctionName, args);
+        var name = node.FunctionName.ToUpperInvariant();
+        var args = new List<string>(node.Arguments.Count);
+        for (var i = 0; i < node.Arguments.Count; i++)
+        {
+            var outer = _inIntegerArgument;
+            _inIntegerArgument = i > 0 && name is ("LEFT" or "RIGHT" or "SUBSTRING" or "ROUND");
+            args.Add(TranslateNode(node.Arguments[i], tableAlias));
+            _inIntegerArgument = outer;
+        }
+
+        return _nullWhenUndefined && UndefinedAsNull(name, args) is { } guarded ? guarded : TranslateFunctionCall(name, args);
     }
+
+    private static string? UndefinedAsNull(string name, List<string> args) => (name, args.Count) switch
+    {
+        ("MOD", >= 2) => $"MOD({args[0]}, NULLIF({args[1]}, 0))",
+        ("SQRT", >= 1) => $"SQRT(CASE WHEN {args[0]} >= 0 THEN {args[0]} END)",
+        ("LOG", >= 1) => $"LN(CASE WHEN {args[0]} > 0 THEN {args[0]} END)",
+        ("LOG10", >= 1) => $"LOG(CASE WHEN {args[0]} > 0 THEN {args[0]} END)",
+        // Zero to a negative power, and a negative number to a fractional one.
+        ("POWER", >= 2) => $"CASE WHEN ({args[0]} = 0 AND {args[1]} < 0) OR ({args[0]} < 0 AND {args[1]} <> FLOOR({args[1]})) THEN NULL ELSE POWER({args[0]}, {args[1]}) END",
+        _ => null,
+    };
 
     private static string TranslateFunctionCall(string funcName, List<string> args)
     {

@@ -621,6 +621,12 @@ public sealed class FormulaConfig
     /// <summary>The type the expression evaluates to.</summary>
     public string? ReturnType { get; init; }
 
+    /// <summary>
+    /// What a row reads when an operation of the formula has no result for it (a division by zero): <c>fail</c>, the
+    /// default, refuses the read; <c>null</c> leaves the value empty.
+    /// </summary>
+    public string? OnUndefined { get; init; }
+
     /// <summary>Optional presentation hint stored with the column.</summary>
     public string? OutputFormat { get; init; }
 }

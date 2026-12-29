@@ -181,9 +181,22 @@ public sealed class RollupFilter
 }
 
 /// <summary>
+/// What a formula column is on a row whose values an operation of it has no result for: a division by zero, the
+/// logarithm or square root of a number outside its domain, such a power.
+/// </summary>
+public enum FormulaUndefined
+{
+    /// <summary>The read that meets the row is refused, naming the column.</summary>
+    Fail = 0,
+
+    /// <summary>The column is null on that row, and the read goes on.</summary>
+    Null = 1,
+}
+
+/// <summary>
 /// Configuration for a formula field with expression evaluation.
 /// </summary>
-public sealed class FormulaColumnConfig
+public sealed record FormulaColumnConfig
 {
     /// <summary>
     /// The formula expression in MorphDB formula syntax.
@@ -200,6 +213,9 @@ public sealed class FormulaColumnConfig
     /// The return type of the formula (inferred or explicit).
     /// </summary>
     public MorphDataType ReturnType { get; init; }
+
+    /// <summary>What a row reads when an operation of the formula has no result for it.</summary>
+    public FormulaUndefined OnUndefined { get; init; }
 
     /// <summary>
     /// Fields referenced by this formula (for dependency tracking and invalidation).

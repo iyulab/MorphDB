@@ -45,13 +45,10 @@ internal static class FormulaColumns
             if (formula == config.Formula)
                 continue;
 
-            rewritten.Add((columnId, MetadataRepository.SerializeConfig(new FormulaColumnConfig
+            rewritten.Add((columnId, MetadataRepository.SerializeConfig(config with
             {
                 Formula = formula,
-                ReturnType = config.ReturnType,
                 Dependencies = [.. config.Dependencies.Select(d => d == from ? to : d)],
-                IsVolatile = config.IsVolatile,
-                OutputFormat = config.OutputFormat,
             })!));
         }
 

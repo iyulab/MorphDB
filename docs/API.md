@@ -1233,8 +1233,9 @@ not request-body switches.
 
 A CHECK is judged on the row a change leaves behind, not on the request alone: `hi >= lo` with only `hi` in the request
 compares it with the `lo` the row stores, and a change to `lo` is held by the CHECK on `hi`. A CHECK none of whose columns
-the request names is not asked again. An update by filter is refused whole, before any row is touched, when it would break
-the CHECK on any row it matches.
+the request names is not asked again. It holds for changes made at the same moment too: of two requests that each change
+one side of it and would break it together, one is refused. An update by filter that would break the CHECK on any row it
+matches is refused whole and changes no row.
 
 A CHECK compares values as the column's type reads them (a release before 0.41.0 compares numbers through floating
 point, treats those within `0.0001` as equal and does not hold a boolean column's CHECK). A number keeps every digit it
@@ -1540,6 +1541,7 @@ A formula column is declared like any other column — in `POST /api/schema/tabl
 |-------|-------------|
 | `formula` | The expression. Required. |
 | `returnType` | The type the expression evaluates to, one of the [column types](#column-types). Defaults to `text`. |
+| `onUndefined` | What a row reads when an operation of the formula has no result for it. `fail` (the default) refuses the read; `null` leaves the value empty and the read goes on. See below. |
 | `outputFormat` | Optional presentation hint stored with the column (a format string); the API does not apply it. |
 
 A formula column is **virtual**: no column is created in storage, and the value is computed when a
@@ -1574,6 +1576,15 @@ reason — and a table declared with such a formula is not created at all.
 | Conditional | `IF` `IFS` `SWITCH` `COALESCE` `NULLIF` |
 | Boolean | `AND` `OR` `NOT` |
 | Conversion | `CAST` `TO_TEXT` `TO_NUMBER` `TO_DATE` `TO_BOOLEAN` |
+
+**Division.** In a formula that returns `decimal`, `/` keeps the fraction of two integers: `{a} / {b}` with `7` and `2` is
+`3.5`. In one that returns `integer` or `biginteger` it is whole-number division, `3`.
+
+**An operation with no result.** A division or `MOD` by zero, `SQRT` of a negative number, `LOG` or `LOG10` of a number
+that is not positive, `POWER` of zero to a negative power or of a negative number to a fractional one. With
+`"onUndefined": "fail"` a read that carries the column and meets such a row answers `400 DATA_EXCEPTION`, naming the formula
+columns that can have raised it; a read that leaves them out (`select=`) is answered. With `"onUndefined": "null"` that row's
+value is empty and every other row reads as usual.
 
 A formula is evaluated per row, so it does not aggregate; to total or count related rows, declare a
 `rollup` column.
@@ -2193,7 +2204,7 @@ both.
 | 400 | `MISSING_PROJECT` | The request did not say which project it applies to — send `X-Project-Id` |
 | 400 | `INVALID_PROJECT_ID` | `X-Project-Id` was sent but is not a GUID |
 | 400 | `INVALID_EXPRESSION` | A CHECK predicate, index predicate, policy expression, or a view's join condition or column expression that holds something [an expression may not](#functions-in-an-expression) — a query, a function outside the list, anything that could escape the clause it is written into —, or that PostgreSQL cannot resolve (a name that is no column of the base table or a joined table, a syntax error, operands of types the operator does not take, a value of the wrong type) — creating or changing a view, creating an index; the answer names the kind of refusal, not the database's text |
-| 400 | `DATA_EXCEPTION` | A value the database computes for the request raised a data error — a formula column or a view expression dividing by zero for some row, a number out of range. A read that meets such a row fails as a whole; the answer names the kind of error, not the database's text |
+| 400 | `DATA_EXCEPTION` | A value the database computes for the request raised a data error — a formula column or a view expression dividing by zero for some row, a number out of range. A read that meets such a row fails as a whole; the answer names the kind of error, not the database's text, and in `details` the formula columns that can have raised it. A formula column can be declared to be empty there instead (`onUndefined`, [Formula columns](#formula-columns)) |
 | 400 | `TABLE_HAS_DEPENDENTS` | Deleting a table a view reads or an enforced relation of another table points at — the answer names them; delete them first |
 | 400 | `TABLE_USED_BY_VIEW` | Renaming a table to a name a view that reads it cannot write before a column (it contains a dot) or already uses for something else — the answer names the view; change it first, or choose another name |
 | 400 | `COLUMN_USED_BY_POLICY` | Deleting or retyping a column a row-level security policy reads, or renaming or adding a column under a name a policy already uses for something else — change or delete the policy first |

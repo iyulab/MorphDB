@@ -538,6 +538,12 @@ public sealed record FormulaConfigApiRequest
     public string? ReturnType { get; init; }
 
     /// <summary>
+    /// What a row reads when an operation of the formula has no result for it (a division by zero, the logarithm of a
+    /// number that is not positive): <c>fail</c>, the default, refuses the read; <c>null</c> leaves the value empty.
+    /// </summary>
+    public string? OnUndefined { get; init; }
+
+    /// <summary>
     /// Format string for output (e.g., currency, percentage).
     /// </summary>
     public string? OutputFormat { get; init; }
@@ -549,6 +555,12 @@ public sealed record FormulaConfigApiRequest
     {
         Formula = Formula,
         ReturnType = ReturnType != null ? ApiModelExtensions.ParseDataType(ReturnType) : MorphDataType.Text,
+        OnUndefined = OnUndefined?.ToLowerInvariant() switch
+        {
+            null or "fail" => FormulaUndefined.Fail,
+            "null" => FormulaUndefined.Null,
+            _ => throw new ArgumentException($"Unknown value '{OnUndefined}' for 'onUndefined'. Supported values: fail, null."),
+        },
         OutputFormat = OutputFormat
     };
 }
@@ -918,6 +930,11 @@ public sealed record FormulaConfigApiResponse
     public required string ReturnType { get; init; }
 
     /// <summary>
+    /// What a row reads when an operation of the formula has no result for it: <c>fail</c> or <c>null</c>.
+    /// </summary>
+    public required string OnUndefined { get; init; }
+
+    /// <summary>
     /// Fields referenced by the formula.
     /// </summary>
     public IReadOnlyList<string> Dependencies { get; init; } = [];
@@ -936,6 +953,7 @@ public sealed record FormulaConfigApiResponse
     {
         Formula = config.Formula,
         ReturnType = config.ReturnType.ToString().ToLowerInvariant(),
+        OnUndefined = config.OnUndefined == FormulaUndefined.Null ? "null" : "fail",
         Dependencies = config.Dependencies,
         IsVolatile = config.IsVolatile,
         OutputFormat = config.OutputFormat
