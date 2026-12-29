@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.46.1
+
+A fix release: a parent and its children are saved together whatever types their columns are, and a view can read one table
+twice. A view that gives two of its tables one name, and one with an `aggregation` the service does not know, are now
+refused. A `0.46.0` client works with `0.46.1`.
 
 ### Fixed
 
