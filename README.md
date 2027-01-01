@@ -369,7 +369,11 @@ MorphDB/
 
 ## License
 
-Apache License 2.0 - see [LICENSE](./LICENSE)
+Apache License 2.0 - see [LICENSE](./LICENSE).
+
+That is the license of MorphDB itself, and what the server image's `licenses` label names. The image also carries .NET, parts of Ubuntu and NuGet
+packages under their own licenses: they are in `/licenses` in the image, and for the images up to `0.48.0`, which have no such folder,
+in [docs/image-notices](docs/image-notices/README.md).
 
 ---
 

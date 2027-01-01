@@ -6,9 +6,11 @@
 
 - The server image carries the licenses of what is in it, in `/licenses`: each NuGet package with its license and notices, each package of
   the base image with the address of its exact source, and the texts. Its labels name the commit it was built from and its license.
+- The same for the images published before, which carry no such folder: [docs/image-notices](docs/image-notices/README.md) covers `0.2.0` to `0.48.0`.
 
 ### Fixed
 
+- The server image's title, description and creation date were those of the base image ("ubuntu"). They are its own now.
 - **A relation's `onDelete` holds on a table with soft delete.** A row deleted by marking it was deleted whatever pointed at it, and the rows
   pointing at it stayed, naming a parent no read shows. Now `no-action` and `restrict` refuse the delete with `409 ROW_REFERENCED` while an
   unmarked row points at it, `cascade` deletes those rows as their own table deletes, and `set-null` and `set-default` let go of it. This
