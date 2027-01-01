@@ -63,6 +63,7 @@ public sealed partial class PostgresSchemaLayerService : ISchemaLayerService
         var ddl = DdlBuilder.BuildGlobalSystemSchemaDdl();
         await connection.ExecuteAsync(ddl);
         await connection.ExecuteAsync(GlobalSchemaMigrations.BuildPostBootstrapDdl());
+        await SoftDeleteReferences.EnsureAsync(connection, _connections.BypassRole);
 
         LogGlobalSchemaEnsured(_logger);
 

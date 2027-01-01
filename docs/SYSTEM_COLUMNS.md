@@ -129,6 +129,11 @@ Enabled explicitly, per table, where the capability is needed.
   the `POST /api/data/{table}/query` body, `IncludeDeleted()` on a query built in process
 - A marked row is not written either: an update or a delete of it by id answers `404`, and a bulk
   update by filter leaves it as it was
+- A relation's `onDelete` means what it means where the row is removed. An unmarked row that points at the
+  deleted one refuses the delete (`no-action`, `restrict`: `409 ROW_REFERENCED`), is deleted as its own table
+  deletes (`cascade` — marked where that table has soft delete, and then its own relations are followed;
+  removed where it does not), or stops pointing at it (`set-null`, `set-default`). A marked row that points at
+  it holds nothing and is left as it is. A relation that does not enforce does none of this
 
 #### Ownership
 

@@ -7,6 +7,15 @@
 - The server image carries the licenses of what is in it, in `/licenses`: each NuGet package with its license and notices, each package of
   the base image with the address of its exact source, and the texts. Its labels name the commit it was built from and its license.
 
+### Fixed
+
+- **A relation's `onDelete` holds on a table with soft delete.** A row deleted by marking it was deleted whatever pointed at it, and the rows
+  pointing at it stayed, naming a parent no read shows. Now `no-action` and `restrict` refuse the delete with `409 ROW_REFERENCED` while an
+  unmarked row points at it, `cascade` deletes those rows as their own table deletes, and `set-null` and `set-default` let go of it. This
+  is so on every way of deleting, for rows the caller may not see too, and for tables that exist already once the server has started. Rows
+  left without a parent before the upgrade stay as they are. A delete that used to answer `204` can answer `409`: delete or re-point the
+  rows first, or declare the relation with another `onDelete`.
+
 ## 0.48.0
 
 A CHECK holds against changes made at the same moment, values mean the same whatever zone the server is in, and one row a formula

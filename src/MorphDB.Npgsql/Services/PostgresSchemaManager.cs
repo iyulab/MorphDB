@@ -6,6 +6,7 @@ using MorphDB.Core.Models;
 using MorphDB.Npgsql.Ddl;
 using MorphDB.Npgsql.Infrastructure;
 using MorphDB.Npgsql.Repositories;
+using MorphDB.Npgsql.Schema;
 using MorphDB.Npgsql.Security;
 using Npgsql;
 
@@ -379,6 +380,11 @@ public sealed class PostgresSchemaManager : ISchemaManager
         // closed to a caller authenticated by a token, and is never there without what closes it.
         await NativePolicyProjector.ProtectNewTableAsync(
             connection, transaction, physicalTableName, _connections.BypassRole, cancellationToken);
+
+        if (sysOpts.SoftDeleteEnabled)
+        {
+            await ExecuteDdlAsync(connection, transaction, SoftDeleteReferences.BuildTrigger(physicalTableName), cancellationToken);
+        }
 
         // Create project_id index for RLS performance
         await ExecuteDdlAsync(connection, transaction, DdlBuilder.BuildCreateIndex(new IndexDefinition
