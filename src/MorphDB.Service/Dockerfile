@@ -1,3 +1,6 @@
+# syntax=docker/dockerfile:1
+ARG DOTNET_RUNTIME=mcr.microsoft.com/dotnet/aspnet:11.0
+
 # Build stage
 FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
@@ -26,12 +29,24 @@ RUN dotnet build -c Release -o /app/build
 FROM build AS publish
 RUN dotnet publish -c Release -o /app/publish /p:UseAppHost=false
 
+FROM ${DOTNET_RUNTIME} AS base
+
+# What the image has to say about the parts it is made of, read from those parts (/licenses in the image).
+FROM publish AS notices
+ARG DOTNET_RUNTIME
+ADD https://github.com/iyulab/dotnet-ci-actions.git#e776816570f8a0ced0e0be00b73e1cab23c223e3:image-notices /notices
+COPY --from=base /var/lib/dpkg/status /base/status
+COPY --from=base /usr/share/doc /base/doc
+RUN dotnet run --file /notices/notices.cs MorphDB /app/publish/MorphDB.Service.deps.json /licenses "$DOTNET_RUNTIME" /base
+COPY LICENSE /licenses/
+
 # Runtime stage
-FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS final
+FROM base AS final
 WORKDIR /app
 
 # Copy published application
 COPY --from=publish /app/publish .
+COPY --from=notices /licenses /licenses
 
 # Switch to built-in non-root user
 USER $APP_UID

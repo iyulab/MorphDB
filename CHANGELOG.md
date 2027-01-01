@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The server image carries the licenses of what is in it, in `/licenses`: each NuGet package with its license and notices, each package of
+  the base image with the address of its exact source, and the texts. Its labels name the commit it was built from and its license.
+
 ## 0.48.0
 
 A CHECK holds against changes made at the same moment, values mean the same whatever zone the server is in, and one row a formula
