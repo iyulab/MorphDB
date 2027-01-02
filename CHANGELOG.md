@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.49.0
+
+A relation's `onDelete` holds on a table with soft delete, and the server image carries the licenses of everything in it. A `0.48.x`
+client works with `0.49.0`. One thing answers differently after the upgrade: on a table with soft delete, deleting a row that others still
+point at can be refused with `409`, or reach those rows, as the relation declares.
 
 ### Added
 
