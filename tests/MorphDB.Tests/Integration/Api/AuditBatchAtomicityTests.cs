@@ -39,7 +39,11 @@ public class AuditBatchAtomicityTests
         var failedBefore = counts.Of(AuditMetrics.WriteFailed);
 
         // PostgreSQL text cannot hold a NUL, so the middle entry is refused after the first was written.
-        await LogAsync(projectId, "first", "middle\0refused", "last");
+        // The writer takes whatever is queued when it wakes: held until all three are, it takes them as one batch.
+        await using (await HoldWriterAsync())
+        {
+            await LogAsync(projectId, "first", "middle\0refused", "last");
+        }
 
         await WaitUntilAsync(() => counts.Of(AuditMetrics.WriteFailed) - failedBefore >= 3);
 
@@ -132,6 +136,28 @@ public class AuditBatchAtomicityTests
             bare.GetProperty(nullable).ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null,
                 $"an entry that never set {nullable} stores no value for it");
         }
+    }
+
+    /// <summary>Blocks the audit writer on an entry of another project whose log is locked; disposing lets it go on.</summary>
+    private async Task<NpgsqlConnection> HoldWriterAsync()
+    {
+        var other = await CreateProjectAsync();
+        await SettleAsync(other);
+        using var scope = _fixture.Api.Services.CreateScope();
+        var names = await scope.ServiceProvider.GetRequiredService<IProjectRepository>()
+            .GetSchemaNamesAsync(other, TestContext.Current.CancellationToken);
+
+        // Not pooled, so that disposing ends the session, and the lock with it.
+        var holder = new NpgsqlConnection(
+            new NpgsqlConnectionStringBuilder(_fixture.Postgres.ConnectionString) { Pooling = false }.ConnectionString);
+        await holder.OpenAsync(TestContext.Current.CancellationToken);
+        await holder.ExecuteAsync($"""BEGIN; LOCK TABLE "{names!.Value.SystemSchema}"."_audit_logs" IN ACCESS EXCLUSIVE MODE""");
+        await LogAsync(other, "held");
+        var held = false;
+        await WaitUntilAsync(async () => held = await holder.ExecuteScalarAsync<bool>(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid)))"));
+        held.Should().BeTrue("the writer waits for the lock before the batch under test is queued");
+        return holder;
     }
 
     private async Task LogAsync(Guid projectId, params string[] actions)
